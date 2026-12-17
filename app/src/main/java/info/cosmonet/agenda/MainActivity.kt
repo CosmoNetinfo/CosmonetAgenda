@@ -194,11 +194,11 @@ fun Agenda() {
     val visibili = if (filtroEffettivo == "Tutti") posts else posts.filter { it.rubrica == filtroEffettivo }
     val giorni = visibili.groupBy { it.data }.toSortedMap()
     val oggi = LocalDate.now(ZoneId.of("Europe/Rome")).toString()
-    val dataEffettiva = when {
-        dataSelezionata in giorni -> dataSelezionata
-        oggi in giorni -> oggi
-        else -> giorni.keys.firstOrNull { it >= oggi } ?: giorni.keys.lastOrNull()
-    }
+    // Attenzione: giorni è una TreeMap (toSortedMap) e containsKey(null)
+    // lancia NullPointerException. La selezione va controllata prima con
+    // ?.takeIf, mai con "dataSelezionata in giorni" quando può essere null:
+    // era il crash all'avvio della 1.2.0.
+    val dataEffettiva = scegliData(giorni, dataSelezionata, oggi)
     val postGiorno = dataEffettiva?.let { giorni[it].orEmpty() }.orEmpty()
     val daMostrare = if (vistaGiorno) postGiorno else visibili
 
@@ -413,7 +413,7 @@ fun Agenda() {
                         )
                     }
                     Spacer(Modifier.height(12.dp))
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         if (daMostrare.isEmpty()) {
                             item { Text("Nessun post da mostrare.", color = Color.LightGray) }
                         }
@@ -669,23 +669,24 @@ fun analizzaPost(json: String): List<Post> {
         if (data.isBlank() || ora.isBlank()) continue
         if (runCatching { LocalDateTime.parse("${data}T$ora") }.isFailure) continue
 
-        var immagine = o.optString("immagine").ifBlank { o.optString("image") }
-        var imageUrl = o.optString("imageUrl").ifBlank { o.optString("image_url") }
+        var immagine = stringa(o, "immagine").ifBlank { stringa(o, "image") }
+            .ifBlank { stringa(o, "imageName") }
+        var imageUrl = stringa(o, "imageUrl").ifBlank { stringa(o, "image_url") }
         if (imageUrl.isBlank() && immagine.startsWith("http")) {
             imageUrl = immagine
             immagine = ""
         }
 
-        val titolo = o.optString("title")
-        val corpo = o.optString("testo").ifBlank { o.optString("body") }.ifBlank { o.optString("text") }
+        val titolo = stringa(o, "title")
+        val corpo = stringa(o, "testo").ifBlank { stringa(o, "body") }.ifBlank { stringa(o, "text") }
         val testoPost = when {
             corpo.isNotBlank() && titolo.isNotBlank() && !corpo.startsWith(titolo) -> "$titolo\n\n$corpo"
             corpo.isNotBlank() -> corpo
             else -> titolo
         }
-        val rubrica = o.optString("rubrica")
-            .ifBlank { o.optString("channel") }
-            .ifBlank { o.optString("category") }
+        val rubrica = stringa(o, "rubrica")
+            .ifBlank { stringa(o, "channel") }
+            .ifBlank { stringa(o, "category") }
             .ifBlank { "Post" }
             .replaceFirstChar { it.uppercase() }
 
@@ -693,23 +694,29 @@ fun analizzaPost(json: String): List<Post> {
             data = data,
             ora = ora,
             rubrica = rubrica,
-            id = o.optString("id"),
+            id = stringa(o, "id"),
             immagine = immagine,
             testo = testoPost,
             imageUrl = imageUrl,
-            status = o.optString("status").ifBlank { o.optString("stato") }.trim().lowercase()
+            status = stringa(o, "status").ifBlank { stringa(o, "stato") }.trim().lowercase()
         )
     }
     return posts.sortedBy { it.quando }
 }
 
+// optString su un campo JSON null restituisce la parola "null", non "":
+// senza questo controllo un post archiviato senza data o senza immagine
+ // viene letto con valori finti. Qui null e assente valgono entrambi "".
+private fun stringa(o: JSONObject, chiave: String): String =
+    if (o.isNull(chiave)) "" else o.optString(chiave)
+
 private fun dataOra(o: JSONObject): Pair<String, String> {
-    var data = o.optString("data").ifBlank { o.optString("date") }
-    var ora = normalizzaOra(o.optString("ora").ifBlank { o.optString("time") })
+    var data = stringa(o, "data").ifBlank { stringa(o, "date") }
+    var ora = normalizzaOra(stringa(o, "ora").ifBlank { stringa(o, "time") })
     if (data.isBlank() || ora.isBlank()) {
-        val quando = o.optString("scheduledAt")
-            .ifBlank { o.optString("scheduled_at") }
-            .ifBlank { o.optString("datetime") }
+        val quando = stringa(o, "scheduledAt")
+            .ifBlank { stringa(o, "scheduled_at") }
+            .ifBlank { stringa(o, "datetime") }
         if (quando.isNotBlank()) {
             val roma = ZoneId.of("Europe/Rome")
             val locale: LocalDateTime? =
@@ -774,7 +781,9 @@ fun RemoteImg(url: String, mod: Modifier) {
     if (attuale != null) {
         Image(
             attuale.asImageBitmap(), null,
-            mod.aspectRatio(attuale.width.toFloat() / attuale.height.toFloat()),
+            if (attuale.width > 0 && attuale.height > 0) {
+                mod.aspectRatio(attuale.width.toFloat() / attuale.height.toFloat())
+            } else mod,
             contentScale = ContentScale.FillWidth
         )
     } else {
@@ -852,22 +861,26 @@ fun AssetImg(path: String, mod: Modifier, intera: Boolean = false) {
         }.getOrNull()
     }
     if (bmp != null) {
-        val m = if (intera) mod.aspectRatio(bmp.width.toFloat() / bmp.height.toFloat()) else mod
+        val m = if (intera && bmp.width > 0 && bmp.height > 0) {
+            mod.aspectRatio(bmp.width.toFloat() / bmp.height.toFloat())
+        } else mod
         Image(bmp.asImageBitmap(), null, m, contentScale = if (intera) ContentScale.FillWidth else ContentScale.Crop)
     } else {
         Box(mod.background(Carta), contentAlignment = Alignment.Center) { Text("👽 CosmoNet", color = Azzurro) }
     }
 }
 
-fun giorno(d: String): String =
+fun giorno(d: String): String = runCatching {
     LocalDate.parse(d)
         .format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.ITALIAN))
         .replaceFirstChar { it.uppercase() }
+}.getOrDefault(d)
 
-fun giornoBreve(d: String): String =
+fun giornoBreve(d: String): String = runCatching {
     LocalDate.parse(d)
         .format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.ITALIAN))
         .replaceFirstChar { it.uppercase() }
+}.getOrDefault(d)
 
 @Composable
 fun Anteprima(p: Post, indietro: () -> Unit) {
