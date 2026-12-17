@@ -49,7 +49,7 @@ class MainActivity:ComponentActivity(){override fun onCreate(b:Bundle?){super.on
     visibili.groupBy{it.data}.forEach{(data,lista)->
      item{Text(giorno(data),fontSize=20.sp,fontWeight=FontWeight.Bold,color=Azzurro,modifier=Modifier.padding(top=8.dp))}
      items(lista){p->Card(Modifier.fillMaxWidth().clickable{sel=p},colors=CardDefaults.cardColors(containerColor=Carta),shape=RoundedCornerShape(20.dp)){
-      if(p.immagine.isNotBlank())AssetImg("immagini/${p.immagine}",Modifier.fillMaxWidth().height(210.dp))
+      if(p.immagine.isNotBlank())AssetImg("immagini/${p.immagine}",Modifier.fillMaxWidth(),intera=true)
       Column(Modifier.padding(16.dp)){
        Row{Text("${p.ora} · ${p.rubrica}",fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f));Badge(if(p.uscito)"Uscito" else "Programmato",if(p.uscito)Verde else Giallo)}
        Spacer(Modifier.height(8.dp));Text(p.testo,maxLines=5)
@@ -59,7 +59,7 @@ class MainActivity:ComponentActivity(){override fun onCreate(b:Bundle?){super.on
  }}}
 
 @Composable fun Badge(t:String,c:Color){Surface(color=c,shape=RoundedCornerShape(50)){Text(t,color=Blu,fontWeight=FontWeight.Bold,modifier=Modifier.padding(horizontal=10.dp,vertical=4.dp),fontSize=12.sp)}}
-@Composable fun AssetImg(path:String,mod:Modifier){val ctx=LocalContext.current;val bmp=remember(path){runCatching{val b=android.util.Base64.decode(ctx.assets.open("$path.b64").bufferedReader().readText(),android.util.Base64.DEFAULT);BitmapFactory.decodeByteArray(b,0,b.size)}.getOrNull()};if(bmp!=null)Image(bmp.asImageBitmap(),null,mod,contentScale=ContentScale.Crop)else Box(mod.background(Carta),contentAlignment=Alignment.Center){Text("👽 CosmoNet",color=Azzurro)}}
+@Composable fun AssetImg(path:String,mod:Modifier,intera:Boolean=false){val ctx=LocalContext.current;val bmp=remember(path){runCatching{val b=android.util.Base64.decode(ctx.assets.open("$path.b64").bufferedReader().readText(),android.util.Base64.DEFAULT);BitmapFactory.decodeByteArray(b,0,b.size)}.getOrNull()};if(bmp!=null){val m=if(intera)mod.aspectRatio(bmp.width.toFloat()/bmp.height.toFloat()) else mod;Image(bmp.asImageBitmap(),null,m,contentScale=if(intera)ContentScale.FillWidth else ContentScale.Crop)}else Box(mod.background(Carta),contentAlignment=Alignment.Center){Text("👽 CosmoNet",color=Azzurro)}}
 fun giorno(d:String):String=LocalDate.parse(d).format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy",Locale.ITALIAN)).replaceFirstChar{it.uppercase()}
 
 @Composable fun Anteprima(p:Post,indietro:()->Unit){
@@ -70,7 +70,7 @@ fun giorno(d:String):String=LocalDate.parse(d).format(DateTimeFormatter.ofPatter
     Row(verticalAlignment=Alignment.CenterVertically){AssetImg("logo.png",Modifier.size(48.dp).clip(CircleShape));Spacer(Modifier.width(10.dp));Column{Text("Cosmonet.Info",color=Color.Black,fontWeight=FontWeight.Bold);Text("${giorno(p.data)} · ${p.ora} · 🌍",color=Color.Gray,fontSize=13.sp)}}
     Spacer(Modifier.height(12.dp));Text(p.testo,color=Color.Black)
    }
-   if(p.immagine.isNotBlank())AssetImg("immagini/${p.immagine}",Modifier.fillMaxWidth().height(380.dp))
+   if(p.immagine.isNotBlank())AssetImg("immagini/${p.immagine}",Modifier.fillMaxWidth(),intera=true)
    Row(Modifier.padding(16.dp)){Text("👍 Mi piace",color=Color.Gray);Spacer(Modifier.weight(1f));Text("💬 Commenta",color=Color.Gray);Spacer(Modifier.weight(1f));Text("↗ Condividi",color=Color.Gray)}
   }
   Spacer(Modifier.height(14.dp));Text("Rubrica: ${p.rubrica}");Text("Stato: ${if(p.uscito)"Uscito" else "Programmato"}");if(p.id.isNotBlank())Text("ID Facebook: ${p.id}",color=Color.LightGray,fontSize=13.sp)
