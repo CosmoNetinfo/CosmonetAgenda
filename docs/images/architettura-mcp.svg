@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="540" viewBox="0 0 1200 540" role="img" aria-label="Architettura Cosmonet Agenda: app Android, backend con REST e MCP, Cosmo e Facebook senza token nell'app">
+<rect width="1200" height="540" fill="#07142e"/>
+<text x="600" y="58" text-anchor="middle" font-family="Arial,sans-serif" font-size="34" font-weight="bold" fill="#fff">Architettura Cosmonet Agenda</text>
+<g font-family="Arial,sans-serif" text-anchor="middle">
+<rect x="60" y="150" width="250" height="170" rx="24" fill="#123a7a" stroke="#7dd3fc" stroke-width="3"/>
+<text x="185" y="205" font-size="24" font-weight="bold" fill="#fff">📱 App Android</text>
+<text x="185" y="240" font-size="16" fill="#bae6fd">Daniele scorre i giorni</text>
+<text x="185" y="266" font-size="16" fill="#bae6fd">vede testo e immagine</text>
+<text x="185" y="292" font-size="16" fill="#bae6fd">controlla le statistiche</text>
+<rect x="475" y="130" width="250" height="210" rx="24" fill="#ffffff"/>
+<text x="600" y="185" font-size="24" font-weight="bold" fill="#0f172a">Backend agenda</text>
+<text x="600" y="220" font-size="16" fill="#475569">REST /api/posts</text>
+<text x="600" y="248" font-size="16" fill="#475569">MCP /mcp</text>
+<text x="600" y="276" font-size="16" fill="#475569">Bearer token · audit</text>
+<text x="600" y="304" font-size="16" fill="#475569">solo dati agenda</text>
+<rect x="890" y="150" width="250" height="170" rx="24" fill="#123a7a" stroke="#7dd3fc" stroke-width="3"/>
+<text x="1015" y="205" font-size="24" font-weight="bold" fill="#fff">👽 Cosmo</text>
+<text x="1015" y="240" font-size="16" fill="#bae6fd">legge la coda via MCP</text>
+<text x="1015" y="266" font-size="16" fill="#bae6fd">aggiunge bozze</text>
+<text x="1015" y="292" font-size="16" fill="#bae6fd">segnala buchi e doppioni</text>
+<path d="M310 235h165" stroke="#38bdf8" stroke-width="5"/><path d="M725 235h165" stroke="#38bdf8" stroke-width="5"/>
+<rect x="375" y="395" width="450" height="92" rx="20" fill="#fef3c7"/>
+<text x="600" y="432" font-size="19" font-weight="bold" fill="#92400e">Nessun token Facebook nell'APK o nel backend</text>
+<text x="600" y="462" font-size="16" fill="#92400e">L'agenda non pubblica: programmazione e approvazione restano separate</text>
+</g></svg>
