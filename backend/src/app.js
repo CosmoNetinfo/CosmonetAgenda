@@ -9,6 +9,7 @@ import { resolve } from 'node:path';
 import { JsonStore } from './store.js';
 import { BlobStore, blobConfiguredFromEnv } from './blob-store.js';
 import { loadSeedPosts } from './seed.js';
+import { PREVIEW_IMAGES } from './preview-images.js';
 import {
   HttpError, CHANNELS, STATUSES,
   createPost, patchPost, upsertPost, filterPosts, computeStats, toAppPosts,
@@ -249,6 +250,24 @@ export function createHandler(options = {}) {
     try {
       const url = new URL(req.url, 'http://localhost');
       const path = url.pathname.replace(/\/+$/, '') || '/';
+
+      // Anteprime post: l'app scarica imageUrl senza header di auth, quindi
+      // questa rotta e' pubblica ma serve solo le immagini in PREVIEW_IMAGES
+      // (anteprime dei post, nessun dato agenda). Nome validato, niente percorsi.
+      const imageMatch = /^\/api\/image\/([A-Za-z0-9._-]+\.jpg)$/.exec(path);
+      if (imageMatch) {
+        if (req.method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Solo GET.');
+        const b64 = PREVIEW_IMAGES[imageMatch[1]];
+        if (!b64) throw new HttpError(404, 'not_found', 'Immagine non trovata.');
+        const body = Buffer.from(b64, 'base64');
+        res.writeHead(200, {
+          'content-type': 'image/jpeg',
+          'content-length': body.length,
+          'cache-control': 'public, max-age=86400',
+          'x-content-type-options': 'nosniff',
+        });
+        return res.end(body);
+      }
 
       if (path === '/healthz') {
         if (req.method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Solo GET.');
