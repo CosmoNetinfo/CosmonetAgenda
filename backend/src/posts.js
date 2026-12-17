@@ -12,6 +12,7 @@ export const STATUSES = ['draft', 'scheduled', 'published', 'archived'];
 
 const ALLOWED_FIELDS = new Set([
   'id', 'title', 'body', 'channel', 'status', 'scheduledAt', 'tags', 'url', 'notes',
+  'rubrica', 'imageName', 'imageUrl', 'externalId',
 ]);
 const SENSITIVE_KEY = /(token|secret|password|passwd|credential|api[_-]?key|authorization|cookie)/i;
 
@@ -73,7 +74,7 @@ export function validatePostInput(input, { partial = false } = {}) {
   const title = cleanString(input.title, 'title', { required: !partial, max: 200 });
   if (title !== undefined) out.title = title;
 
-  const body = cleanString(input.body, 'body', { max: 10_000 });
+  const body = cleanString(input.body, 'body', { max: 100_000 });
   if (body !== undefined) out.body = body ?? '';
   const notes = cleanString(input.notes, 'notes', { max: 2_000 });
   if (notes !== undefined) out.notes = notes ?? '';
@@ -122,6 +123,33 @@ export function validatePostInput(input, { partial = false } = {}) {
       out.url = parsed.toString();
     }
   }
+  const rubrica = cleanString(input.rubrica, 'rubrica', { max: 100 });
+  if (rubrica !== undefined) out.rubrica = rubrica ?? '';
+  if (input.imageName !== undefined) {
+    const imageName = cleanString(input.imageName, 'imageName', { max: 255 });
+    // Solo nome file (come negli asset dell'app), mai percorsi.
+    if (imageName && (/[/\\]/.test(imageName) || imageName.includes('..'))) {
+      throw bad('imageName deve essere solo un nome file, senza percorsi.');
+    }
+    out.imageName = imageName ?? '';
+  }
+  if (input.imageUrl !== undefined) {
+    if (input.imageUrl === null || input.imageUrl === '') {
+      out.imageUrl = null;
+    } else {
+      let parsed;
+      try { parsed = new URL(input.imageUrl); } catch { throw bad('imageUrl non valido.'); }
+      if (parsed.protocol !== 'https:') throw bad('imageUrl deve iniziare con https://');
+      out.imageUrl = parsed.toString();
+    }
+  }
+  if (input.externalId !== undefined) {
+    const externalId = cleanString(input.externalId, 'externalId', { max: 128 });
+    if (externalId && !/^[A-Za-z0-9._-]+$/.test(externalId)) {
+      throw bad('externalId: solo lettere, numeri, punto, trattino e underscore.');
+    }
+    out.externalId = externalId || null;
+  }
   return out;
 }
 
@@ -137,6 +165,10 @@ function withDefaults(fields) {
     tags: fields.tags ?? [],
     url: fields.url ?? null,
     notes: fields.notes ?? '',
+    rubrica: fields.rubrica ?? '',
+    imageName: fields.imageName ?? '',
+    imageUrl: fields.imageUrl ?? null,
+    externalId: fields.externalId ?? null,
     createdAt: now,
     updatedAt: now,
   };
@@ -187,7 +219,7 @@ export function filterPosts(posts, { status, channel, q, limit, offset } = {}) {
   if (q) {
     const needle = String(q).toLowerCase();
     out = out.filter((p) =>
-      [p.title, p.body, p.notes, ...(p.tags ?? [])].join(' ').toLowerCase().includes(needle));
+      [p.title, p.body, p.notes, p.rubrica, p.imageName, p.externalId, ...(p.tags ?? [])].join(' ').toLowerCase().includes(needle));
   }
   // Prima i programmati più vicini, poi i più recenti.
   out.sort((a, b) => {
@@ -220,4 +252,45 @@ export function computeStats(posts) {
       ? { id: upcoming[0].id, title: upcoming[0].title, channel: upcoming[0].channel, scheduledAt: upcoming[0].scheduledAt }
       : null,
   };
+}
+
+// ---------- Formato app Android (dati.json) ----------
+
+const ROME_FORMAT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Rome', hourCycle: 'h23',
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit',
+});
+
+/** Un post nel formato dell'app: data/ora Europe/Rome, campi stringa. */
+export function toAppPost(post) {
+  let data = '';
+  let ora = '';
+  const when = post.scheduledAt ? new Date(post.scheduledAt) : null;
+  if (when && !Number.isNaN(when.getTime())) {
+    const parts = Object.fromEntries(
+      ROME_FORMAT.formatToParts(when).map((p) => [p.type, p.value]),
+    );
+    data = `${parts.year}-${parts.month}-${parts.day}`;
+    ora = `${parts.hour}:${parts.minute}`;
+  }
+  return {
+    data,
+    ora,
+    rubrica: post.rubrica ?? '',
+    id: post.externalId || post.id,
+    immagine: post.imageName ?? '',
+    testo: post.body ?? '',
+    imageUrl: post.imageUrl ?? null,
+    status: post.status ?? 'draft',
+  };
+}
+
+/** Tutti i post in formato app, in ordine cronologico (senza data in fondo). */
+export function toAppPosts(posts) {
+  const time = (post) => {
+    const t = post.scheduledAt ? Date.parse(post.scheduledAt) : NaN;
+    return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t;
+  };
+  return [...posts].sort((a, b) => time(a) - time(b)).map(toAppPost);
 }

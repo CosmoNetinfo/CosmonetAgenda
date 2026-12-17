@@ -1,15 +1,19 @@
-// Store JSON su file: scritture serializzate e atomiche (tmp + rename).
-// Nessuna dipendenza esterna: solo moduli nativi di Node >= 20.
+// Store JSON su file locale: fallback per sviluppo/test (e Render con disco).
+// Scritture serializzate e atomiche (tmp + rename). In produzione su Vercel
+// si usa BlobStore (src/blob-store.js): il filesystem serverless è effimero.
 import { mkdir, readFile, rename, writeFile, appendFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 export class JsonStore {
   #queue = Promise.resolve();
   #cache = null;
+  kind = 'file';
+  configured = true;
 
-  constructor(dataFile, auditFile) {
+  constructor(dataFile, auditFile, { seedPosts = null } = {}) {
     this.dataFile = dataFile;
     this.auditFile = auditFile;
+    this.seedPosts = seedPosts;
   }
 
   // Serializza tutte le operazioni: niente scritture concorrenti sul file.
@@ -31,7 +35,9 @@ export class JsonStore {
       this.#cache = parsed;
     } catch (err) {
       if (err.code !== 'ENOENT') throw err;
-      this.#cache = { posts: [] };
+      // Primo avvio: seed iniziale (se fornito), persistito subito.
+      this.#cache = { posts: this.seedPosts ? structuredClone(this.seedPosts) : [] };
+      if (this.seedPosts) await this.#persist();
     }
     return this.#cache;
   }
@@ -61,7 +67,7 @@ export class JsonStore {
   /**
    * Mutazione atomica: `mutator(posts)` modifica l'array in memoria e
    * restituisce { result, audit } oppure lancia un errore con .status.
-   * Se il mutator lancia, nulla viene scritto su disco.
+   * Se il mutator o la persistenza lanciano, nulla resta modificato.
    */
   mutate(mutator) {
     return this.#enqueue(async () => {
@@ -70,11 +76,11 @@ export class JsonStore {
       let outcome;
       try {
         outcome = mutator(data.posts);
+        await this.#persist();
       } catch (err) {
         data.posts = before; // rollback in memoria
         throw err;
       }
-      await this.#persist();
       if (outcome?.audit) {
         await this.#audit({ ts: new Date().toISOString(), ...outcome.audit });
       }

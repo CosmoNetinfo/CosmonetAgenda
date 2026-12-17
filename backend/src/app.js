@@ -1,29 +1,57 @@
-// CosmonetAgenda backend: REST /api/posts + MCP JSON-RPC /mcp.
-// Zero dipendenze, Node >= 20. Auth: Bearer token SOLO da variabile
-// d'ambiente AGENDA_TOKEN (mai hardcoded, mai loggato).
-// Nessun token Facebook qui dentro: l'agenda non pubblica nulla da sola.
+// CosmonetAgenda backend: REST /api/posts + /api/app-posts + MCP /mcp.
+// Storage: Vercel Blob privato (persistente) se configurato, altrimenti
+// file JSON locale (sviluppo/test). Auth separata, solo da ambiente:
+// AGENDA_TOKEN = scrittura + MCP, AGENDA_READ_TOKEN = sola lettura GET.
+// Mai hardcoded, mai loggati. Nessun token Facebook qui dentro.
 import { createServer } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
 import { JsonStore } from './store.js';
+import { BlobStore, blobConfiguredFromEnv } from './blob-store.js';
+import { loadSeedPosts } from './seed.js';
 import {
   HttpError, CHANNELS, STATUSES,
-  createPost, patchPost, upsertPost, filterPosts, computeStats,
+  createPost, patchPost, upsertPost, filterPosts, computeStats, toAppPosts,
 } from './posts.js';
 
-const MAX_BODY_BYTES = 64 * 1024;
+const MAX_BODY_BYTES = 256 * 1024; // testi lunghi dei post
 const MCP_PROTOCOL = '2024-11-05';
 
 function defaultDataFile() {
   if (process.env.AGENDA_DATA_FILE) return resolve(process.env.AGENDA_DATA_FILE);
-  // Su Vercel il filesystem è effimero: /tmp è l'unico posto scrivibile.
-  if (process.env.VERCEL) return '/tmp/cosmonet-agenda-posts.json';
   return resolve('data/posts.json');
 }
 function defaultAuditFile() {
   if (process.env.AGENDA_AUDIT_FILE) return resolve(process.env.AGENDA_AUDIT_FILE);
-  if (process.env.VERCEL) return '/tmp/cosmonet-agenda-audit.log';
   return resolve('data/audit.log');
+}
+
+/**
+ * Scelta storage: Blob privato se BLOB_READ_WRITE_TOKEN (o OIDC) è presente
+ * o AGENDA_STORAGE=blob; altrimenti file locale. Il seed degli 82 post
+ * entra solo con storage "di produzione" (nessun file di test iniettato).
+ */
+function defaultStore(options) {
+  // Un dataFile esplicito (test/sviluppo) vince sempre su Blob da ambiente.
+  const forceFile = options.storage === 'file' || process.env.AGENDA_STORAGE === 'file'
+    || (options.dataFile && options.storage !== 'blob' && !options.blobClient);
+  const wantBlob = !forceFile && (options.storage === 'blob'
+    || process.env.AGENDA_STORAGE === 'blob'
+    || options.blobClient || options.blobToken || blobConfiguredFromEnv());
+  const seedPosts = options.seedPosts
+    ?? (options.seed === false || (!wantBlob && options.dataFile) ? null : loadSeedPosts());
+  if (wantBlob) {
+    return new BlobStore({
+      token: options.blobToken ?? process.env.BLOB_READ_WRITE_TOKEN ?? undefined,
+      client: options.blobClient ?? null,
+      seedPosts,
+    });
+  }
+  return new JsonStore(
+    options.dataFile ?? defaultDataFile(),
+    options.auditFile ?? defaultAuditFile(),
+    { seedPosts },
+  );
 }
 
 function isAuthorized(req, expectedToken) {
@@ -87,13 +115,17 @@ async function readJsonBody(req) {
 const POST_PROPERTIES = {
   id: { type: 'string', description: 'Id del post (opzionale in creazione; se esiste, upsert aggiorna).' },
   title: { type: 'string', maxLength: 200 },
-  body: { type: 'string', maxLength: 10_000, description: 'Testo del post.' },
+  body: { type: 'string', maxLength: 100_000, description: 'Testo del post.' },
   channel: { type: 'string', enum: CHANNELS },
   status: { type: 'string', enum: STATUSES },
   scheduledAt: { type: ['string', 'null'], description: 'Data/ora ISO 8601 o null.' },
   tags: { type: 'array', items: { type: 'string' }, maxItems: 20 },
   url: { type: ['string', 'null'], description: 'Link http(s) collegato, o null.' },
   notes: { type: 'string', maxLength: 2_000 },
+  rubrica: { type: 'string', maxLength: 100 },
+  imageName: { type: 'string', maxLength: 255, description: 'Solo nome file immagine, senza percorsi.' },
+  imageUrl: { type: ['string', 'null'], description: 'URL https dell\'immagine, o null.' },
+  externalId: { type: ['string', 'null'], description: 'Id esterno (es. Facebook), o null.' },
 };
 
 const TOOLS = [
@@ -203,14 +235,15 @@ async function handleMcp(req, res, store) {
 
 /**
  * Crea l'handler HTTP. Opzioni (usate dai test):
- * { token, dataFile, auditFile } — in produzione arrivano dall'ambiente.
+ * { token, readToken, dataFile, auditFile, store, storage, blobClient,
+ *   blobToken, seedPosts, seed } — in produzione arrivano dall'ambiente.
  */
 export function createHandler(options = {}) {
   const token = options.token ?? process.env.AGENDA_TOKEN ?? '';
-  const store = new JsonStore(
-    options.dataFile ?? defaultDataFile(),
-    options.auditFile ?? defaultAuditFile(),
-  );
+  const readToken = options.readToken ?? process.env.AGENDA_READ_TOKEN ?? '';
+  const writeConfigured = token.length >= 16;
+  const readConfigured = readToken.length >= 16;
+  const store = options.store ?? defaultStore(options);
 
   return async function handler(req, res) {
     try {
@@ -219,19 +252,42 @@ export function createHandler(options = {}) {
 
       if (path === '/healthz') {
         if (req.method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Solo GET.');
-        return sendJson(res, 200, { ok: true, service: 'cosmonet-agenda' });
+        // Solo booleani e tipo storage: nessun segreto, nessuna chiamata a Blob.
+        return sendJson(res, 200, {
+          ok: true,
+          service: 'cosmonet-agenda',
+          storage: store.kind,
+          configured: Boolean(store.configured),
+          storageConfigured: Boolean(store.configured),
+          writeConfigured,
+          readConfigured,
+        });
       }
 
-      const isApi = path === '/api/posts' || path.startsWith('/api/posts/');
-      if (!isApi && path !== '/mcp') {
+      const isPosts = path === '/api/posts' || path.startsWith('/api/posts/');
+      const isAppPosts = path === '/api/app-posts';
+      if (!isPosts && !isAppPosts && path !== '/mcp') {
         throw new HttpError(404, 'not_found', 'Endpoint non trovato.');
       }
-      if (!token || token.length < 16) {
-        // Fail-closed: senza AGENDA_TOKEN (min. 16 caratteri) niente API.
+      const isRead = req.method === 'GET' && (isPosts || isAppPosts);
+      // Fail-closed: scrittura/MCP esigono AGENDA_TOKEN; la lettura accetta
+      // anche AGENDA_READ_TOKEN (se configurata), mai il contrario.
+      if (!writeConfigured && !(isRead && readConfigured)) {
         throw new HttpError(500, 'server_misconfigured',
           'AGENDA_TOKEN non impostata sul server (minimo 16 caratteri).');
       }
-      if (!isAuthorized(req, token)) {
+      if (store.kind === 'blob' && !store.configured) {
+        throw new HttpError(500, 'server_misconfigured',
+          'Storage Blob richiesto ma non configurato (BLOB_READ_WRITE_TOKEN o OIDC).');
+      }
+      const isWriter = writeConfigured && isAuthorized(req, token);
+      const isReader = readConfigured && isAuthorized(req, readToken);
+      if (!isWriter && !(isRead && isReader)) {
+        if (isReader) {
+          // Token di sola lettura su scrittura/MCP: 403, non 401.
+          throw new HttpError(403, 'forbidden',
+            'Questo token è di sola lettura: scrittura e MCP richiedono AGENDA_TOKEN.');
+        }
         res.setHeader('www-authenticate', 'Bearer');
         throw new HttpError(401, 'unauthorized', 'Token Bearer mancante o non valido.');
       }
@@ -241,6 +297,13 @@ export function createHandler(options = {}) {
           throw new HttpError(405, 'method_not_allowed', 'MCP: usare POST /mcp (JSON-RPC).');
         }
         return await handleMcp(req, res, store);
+      }
+
+      if (isAppPosts) {
+        if (req.method !== 'GET') {
+          throw new HttpError(405, 'method_not_allowed', 'Solo GET /api/app-posts.');
+        }
+        return sendJson(res, 200, toAppPosts(await store.list()));
       }
 
       const idMatch = /^\/api\/posts\/(.+)$/.exec(path);

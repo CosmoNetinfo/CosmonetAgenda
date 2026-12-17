@@ -1,7 +1,12 @@
 package info.cosmonet.agenda
 
+import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.LruCache
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.*
@@ -16,77 +21,704 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.*
 import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.Executors
 
-data class Post(val data:String,val ora:String,val rubrica:String,val id:String,val immagine:String,val testo:String){
- val quando:LocalDateTime get()=LocalDateTime.parse("${data}T$ora")
- val uscito:Boolean get()=quando.isBefore(LocalDateTime.now(ZoneId.of("Europe/Rome")))
-}
-val Blu=Color(0xFF07142E); val Carta=Color(0xFF10244D); val Azzurro=Color(0xFF38BDF8); val Verde=Color(0xFF34D399); val Giallo=Color(0xFFFBBF24)
+// Indirizzo precompilato del backend: modificabile dalla schermata Collegamento.
+// Il token NON sta nel codice: lo inserisce Daniele una volta e resta nelle
+// SharedPreferences private dell'app.
+const val URL_BACKEND_PREDEFINITO = "https://cosmonet-agenda-backend.vercel.app/api/app-posts"
+private const val PREFS = "cosmonet_agenda"
+private const val CHIAVE_URL = "backend_url"
+private const val CHIAVE_TOKEN = "read_token"
+private const val FILE_CACHE = "ultimi-post.json"
 
-class MainActivity:ComponentActivity(){override fun onCreate(b:Bundle?){super.onCreate(b);setContent{Agenda()}}}
-
-@Composable fun Agenda(){
- val ctx=LocalContext.current
- val posts=remember{val s=ctx.assets.open("dati.json").bufferedReader().readText();val a=JSONArray(s);List(a.length()){val o=a.getJSONObject(it);Post(o.optString("data"),o.optString("ora"),o.optString("rubrica"),o.optString("id"),o.optString("immagine"),o.optString("testo"))}.sortedBy{it.quando}}
- var filtro by remember{mutableStateOf("Tutti")}; var sel by remember{mutableStateOf<Post?>(null)}; var stats by remember{mutableStateOf(false)}
- val rubriche=listOf("Tutti")+posts.map{it.rubrica}.distinct()
- val visibili=if(filtro=="Tutti")posts else posts.filter{it.rubrica==filtro}
- MaterialTheme(colorScheme=darkColorScheme(primary=Azzurro,background=Blu,surface=Carta,onBackground=Color.White,onSurface=Color.White)){
- Surface(Modifier.fillMaxSize(),color=Blu){
-  if(sel!=null) Anteprima(sel!!){sel=null}
-  else if(stats) Statistiche(posts){stats=false}
-  else Column(Modifier.fillMaxSize().padding(16.dp)){
-   Row(verticalAlignment=Alignment.CenterVertically){AssetImg("logo.png",Modifier.size(52.dp).clip(CircleShape));Spacer(Modifier.width(12.dp));Column{Text("Cosmonet Agenda",fontSize=26.sp,fontWeight=FontWeight.Bold);Text("Post programmati e usciti 👽",color=Azzurro)};Spacer(Modifier.weight(1f));Button(onClick={stats=true}){Text("Statistiche")}}
-   Spacer(Modifier.height(12.dp))
-   Row(Modifier.horizontalScroll(rememberScrollState())){rubriche.forEach{r->FilterChip(selected=filtro==r,onClick={filtro=r},label={Text(r)});Spacer(Modifier.width(8.dp))}}
-   Text("${visibili.count{!it.uscito}} programmati · ${visibili.count{it.uscito}} usciti",color=Color.LightGray,modifier=Modifier.padding(vertical=8.dp))
-   LazyColumn(verticalArrangement=Arrangement.spacedBy(14.dp)){
-    visibili.groupBy{it.data}.forEach{(data,lista)->
-     item{Text(giorno(data),fontSize=20.sp,fontWeight=FontWeight.Bold,color=Azzurro,modifier=Modifier.padding(top=8.dp))}
-     items(lista){p->Card(Modifier.fillMaxWidth().clickable{sel=p},colors=CardDefaults.cardColors(containerColor=Carta),shape=RoundedCornerShape(20.dp)){
-      if(p.immagine.isNotBlank())AssetImg("immagini/${p.immagine}",Modifier.fillMaxWidth(),intera=true)
-      Column(Modifier.padding(16.dp)){
-       Row{Text("${p.ora} · ${p.rubrica}",fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f));Badge(if(p.uscito)"Uscito" else "Programmato",if(p.uscito)Verde else Giallo)}
-       Spacer(Modifier.height(8.dp));Text(p.testo,maxLines=5)
-      }}}}
-   }
-  }
- }}}
-
-@Composable fun Badge(t:String,c:Color){Surface(color=c,shape=RoundedCornerShape(50)){Text(t,color=Blu,fontWeight=FontWeight.Bold,modifier=Modifier.padding(horizontal=10.dp,vertical=4.dp),fontSize=12.sp)}}
-@Composable fun AssetImg(path:String,mod:Modifier,intera:Boolean=false){val ctx=LocalContext.current;val bmp=remember(path){runCatching{val b=android.util.Base64.decode(ctx.assets.open("$path.b64").bufferedReader().readText(),android.util.Base64.DEFAULT);BitmapFactory.decodeByteArray(b,0,b.size)}.getOrNull()};if(bmp!=null){val m=if(intera)mod.aspectRatio(bmp.width.toFloat()/bmp.height.toFloat()) else mod;Image(bmp.asImageBitmap(),null,m,contentScale=if(intera)ContentScale.FillWidth else ContentScale.Crop)}else Box(mod.background(Carta),contentAlignment=Alignment.Center){Text("👽 CosmoNet",color=Azzurro)}}
-fun giorno(d:String):String=LocalDate.parse(d).format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy",Locale.ITALIAN)).replaceFirstChar{it.uppercase()}
-
-@Composable fun Anteprima(p:Post,indietro:()->Unit){
- Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)){
-  Button(onClick=indietro){Text("← Agenda")};Spacer(Modifier.height(14.dp))
-  Card(colors=CardDefaults.cardColors(containerColor=Color.White),shape=RoundedCornerShape(20.dp)){
-   Column(Modifier.padding(16.dp)){
-    Row(verticalAlignment=Alignment.CenterVertically){AssetImg("logo.png",Modifier.size(48.dp).clip(CircleShape));Spacer(Modifier.width(10.dp));Column{Text("Cosmonet.Info",color=Color.Black,fontWeight=FontWeight.Bold);Text("${giorno(p.data)} · ${p.ora} · 🌍",color=Color.Gray,fontSize=13.sp)}}
-    Spacer(Modifier.height(12.dp));Text(p.testo,color=Color.Black)
-   }
-   if(p.immagine.isNotBlank())AssetImg("immagini/${p.immagine}",Modifier.fillMaxWidth(),intera=true)
-   Row(Modifier.padding(16.dp)){Text("👍 Mi piace",color=Color.Gray);Spacer(Modifier.weight(1f));Text("💬 Commenta",color=Color.Gray);Spacer(Modifier.weight(1f));Text("↗ Condividi",color=Color.Gray)}
-  }
-  Spacer(Modifier.height(14.dp));Text("Rubrica: ${p.rubrica}");Text("Stato: ${if(p.uscito)"Uscito" else "Programmato"}");if(p.id.isNotBlank())Text("ID Facebook: ${p.id}",color=Color.LightGray,fontSize=13.sp)
- }
+data class Post(
+    val data: String,
+    val ora: String,
+    val rubrica: String,
+    val id: String,
+    val immagine: String,
+    val testo: String,
+    val imageUrl: String = "",
+    val status: String = ""
+) {
+    val quando: LocalDateTime get() = LocalDateTime.parse("${data}T$ora")
+    val uscito: Boolean
+        get() = when (status) {
+            "published" -> true
+            "scheduled", "draft", "archived" -> false
+            else -> quando.isBefore(LocalDateTime.now(ZoneId.of("Europe/Rome")))
+        }
+    val statoEtichetta: String
+        get() = when (status) {
+            "published" -> "Uscito"
+            "scheduled" -> "Programmato"
+            "draft" -> "Bozza"
+            "archived" -> "Archiviato"
+            else -> if (uscito) "Uscito" else "Programmato"
+        }
+    val statoColore: Color
+        get() = when (status) {
+            "published" -> Verde
+            "scheduled" -> Giallo
+            "draft" -> Azzurro
+            "archived" -> Color.Gray
+            else -> if (uscito) Verde else Giallo
+        }
 }
 
-@Composable fun Statistiche(posts:List<Post>,indietro:()->Unit){
- val perRubrica=posts.groupingBy{it.rubrica}.eachCount().entries.sortedByDescending{it.value};val max=perRubrica.maxOfOrNull{it.value}?:1
- Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)){
-  Button(onClick=indietro){Text("← Agenda")};Spacer(Modifier.height(14.dp));Text("Statistiche agenda",fontSize=26.sp,fontWeight=FontWeight.Bold)
-  Spacer(Modifier.height(14.dp))
-  Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Stat("Totale",posts.size,Modifier.weight(1f));Stat("Programmati",posts.count{!it.uscito},Modifier.weight(1f));Stat("Usciti",posts.count{it.uscito},Modifier.weight(1f))}
-  Spacer(Modifier.height(20.dp));Text("Post per rubrica",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Azzurro)
-  perRubrica.forEach{(r,n)->Spacer(Modifier.height(10.dp));Row{Text(r,Modifier.weight(1f));Text("$n",fontWeight=FontWeight.Bold)};LinearProgressIndicator(progress={n.toFloat()/max},Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50)),color=Azzurro,trackColor=Carta)}
-  Spacer(Modifier.height(20.dp));Text("Periodo: ${posts.minOf{it.data}} → ${posts.maxOf{it.data}}",color=Color.LightGray)
-  Text("Le statistiche Facebook reali arrivano dal backend MCP quando collegato.",color=Color.LightGray)
- }
+val Blu = Color(0xFF07142E)
+val Carta = Color(0xFF10244D)
+val Azzurro = Color(0xFF38BDF8)
+val Verde = Color(0xFF34D399)
+val Giallo = Color(0xFFFBBF24)
+
+// Lavoro di rete fuori dal thread principale, risultati riportati sulla UI.
+private val esecutoreRete = Executors.newSingleThreadExecutor()
+private val esecutoreImmagini = Executors.newCachedThreadPool()
+private val gestorePrincipale = Handler(Looper.getMainLooper())
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        setContent { Agenda() }
+    }
 }
-@Composable fun Stat(t:String,n:Int,mod:Modifier){Card(mod,colors=CardDefaults.cardColors(containerColor=Carta),shape=RoundedCornerShape(18.dp)){Column(Modifier.padding(16.dp),horizontalAlignment=Alignment.CenterHorizontally){Text("$n",fontSize=30.sp,fontWeight=FontWeight.Bold,color=Azzurro);Text(t)}}}
+
+@Composable
+fun Agenda() {
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
+    var backendUrl by remember { mutableStateOf(prefs.getString(CHIAVE_URL, null)?.takeIf { it.isNotBlank() } ?: URL_BACKEND_PREDEFINITO) }
+    var token by remember { mutableStateOf(prefs.getString(CHIAVE_TOKEN, "") ?: "") }
+
+    // All'avvio: ultima risposta salvata (cache), altrimenti dati inclusi nell'app.
+    val iniziali = remember { caricaCache(ctx) }
+    var posts by remember { mutableStateOf(iniziali ?: caricaAsset(ctx)) }
+    var fonte by remember { mutableStateOf(if (iniziali != null) "Cache" else "Offline") }
+    var messaggio by remember {
+        mutableStateOf(
+            if (iniziali != null) "Ultimi dati salvati sul telefono."
+            else "Dati inclusi nell'app. Collega il backend per aggiornarli."
+        )
+    }
+    var caricamento by remember { mutableStateOf(false) }
+    var filtro by remember { mutableStateOf("Tutti") }
+    var sel by remember { mutableStateOf<Post?>(null) }
+    var stats by remember { mutableStateOf(false) }
+    var collegamento by remember { mutableStateOf(false) }
+
+    fun aggiorna(urlDaUsare: String, tokenDaUsare: String) {
+        if (caricamento) return
+        if (tokenDaUsare.isBlank()) {
+            messaggio = "Manca il token: inseriscilo in Collegamento."
+            collegamento = true
+            return
+        }
+        if (!urlValido(urlDaUsare)) {
+            messaggio = "Indirizzo backend non valido: deve iniziare con https://"
+            collegamento = true
+            return
+        }
+        caricamento = true
+        messaggio = "Aggiorno dal backend…"
+        esecutoreRete.execute {
+            val esito = runCatching {
+                val json = scaricaPost(urlDaUsare.trim(), tokenDaUsare.trim())
+                val nuovi = analizzaPost(json)
+                if (nuovi.isEmpty()) throw IllegalStateException("Il backend non ha restituito post.")
+                // Cache dell'ultimo JSON valido, per ripartire anche senza rete.
+                runCatching { salvaCache(ctx, json) }
+                nuovi
+            }
+            gestorePrincipale.post {
+                caricamento = false
+                esito.onSuccess { nuovi ->
+                    posts = nuovi
+                    fonte = "Online"
+                    sel = null
+                    messaggio = "Aggiornato dal backend: ${nuovi.size} post."
+                }.onFailure { errore ->
+                    fonte = if (File(ctx.filesDir, FILE_CACHE).exists()) "Cache" else "Offline"
+                    messaggio = errore.message ?: "Connessione non riuscita."
+                }
+            }
+        }
+    }
+
+    // Se il collegamento è già salvato, prova subito ad aggiornare all'apertura.
+    LaunchedEffect(Unit) { if (token.isNotBlank()) aggiorna(backendUrl, token) }
+
+    val rubriche = listOf("Tutti") + posts.map { it.rubrica }.distinct()
+    val filtroEffettivo = if (filtro in rubriche) filtro else "Tutti"
+    val visibili = if (filtroEffettivo == "Tutti") posts else posts.filter { it.rubrica == filtroEffettivo }
+
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Azzurro, background = Blu, surface = Carta,
+            onBackground = Color.White, onSurface = Color.White
+        )
+    ) {
+        Surface(Modifier.fillMaxSize(), color = Blu) {
+            when {
+                sel != null -> Anteprima(sel!!) { sel = null }
+                stats -> Statistiche(posts) { stats = false }
+                collegamento -> Collegamento(
+                    urlIniziale = backendUrl,
+                    tokenIniziale = token,
+                    fonte = fonte,
+                    messaggio = messaggio,
+                    onIndietro = { collegamento = false },
+                    onSalva = { nuovoUrl, nuovoToken, aggiornaDopo ->
+                        prefs.edit()
+                            .putString(CHIAVE_URL, nuovoUrl)
+                            .putString(CHIAVE_TOKEN, nuovoToken)
+                            .apply()
+                        backendUrl = nuovoUrl
+                        token = nuovoToken
+                        collegamento = false
+                        messaggio = "Collegamento salvato sul telefono."
+                        if (aggiornaDopo) aggiorna(nuovoUrl, nuovoToken)
+                    },
+                    onCancellaToken = {
+                        prefs.edit().remove(CHIAVE_TOKEN).apply()
+                        token = ""
+                        messaggio = "Token cancellato dal telefono."
+                    }
+                )
+                else -> Column(Modifier.fillMaxSize().padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AssetImg("logo.png", Modifier.size(52.dp).clip(CircleShape))
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text("Cosmonet Agenda", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                            Text("Post programmati e usciti 👽", color = Azzurro)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Badge(
+                            "● $fonte",
+                            when (fonte) {
+                                "Online" -> Verde
+                                "Cache" -> Giallo
+                                else -> Color.LightGray
+                            }
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(messaggio, color = Color.LightGray, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { aggiorna(backendUrl, token) },
+                            enabled = !caricamento,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) { Text(if (caricamento) "Aggiorno…" else "Aggiorna", fontSize = 13.sp) }
+                        Button(
+                            onClick = { collegamento = true },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) { Text("Collegamento", fontSize = 13.sp) }
+                        Button(
+                            onClick = { stats = true },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) { Text("Statistiche", fontSize = 13.sp) }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        rubriche.forEach { r ->
+                            FilterChip(selected = filtroEffettivo == r, onClick = { filtro = r }, label = { Text(r) })
+                            Spacer(Modifier.width(8.dp))
+                        }
+                    }
+                    Text(
+                        "${visibili.count { !it.uscito }} programmati · ${visibili.count { it.uscito }} usciti",
+                        color = Color.LightGray,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        if (visibili.isEmpty()) {
+                            item { Text("Nessun post da mostrare.", color = Color.LightGray) }
+                        }
+                        visibili.groupBy { it.data }.forEach { (data, lista) ->
+                            item {
+                                Text(
+                                    giorno(data), fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                                    color = Azzurro, modifier = Modifier.padding(top = 8.dp)
+                                )
+                            }
+                            items(lista) { p ->
+                                Card(
+                                    Modifier.fillMaxWidth().clickable { sel = p },
+                                    colors = CardDefaults.cardColors(containerColor = Carta),
+                                    shape = RoundedCornerShape(20.dp)
+                                ) {
+                                    PostImg(p, Modifier.fillMaxWidth())
+                                    Column(Modifier.padding(16.dp)) {
+                                        Row {
+                                            Text("${p.ora} · ${p.rubrica}", fontWeight = FontWeight.Bold)
+                                            Spacer(Modifier.weight(1f))
+                                            Badge(p.statoEtichetta, p.statoColore)
+                                        }
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(p.testo, maxLines = 5)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun Collegamento(
+    urlIniziale: String,
+    tokenIniziale: String,
+    fonte: String,
+    messaggio: String,
+    onIndietro: () -> Unit,
+    onSalva: (String, String, Boolean) -> Unit,
+    onCancellaToken: () -> Unit
+) {
+    var url by remember(urlIniziale) { mutableStateOf(urlIniziale) }
+    var token by remember(tokenIniziale) { mutableStateOf(tokenIniziale) }
+    var errore by remember { mutableStateOf("") }
+
+    fun salva(aggiornaDopo: Boolean) {
+        val u = url.trim()
+        val t = token.trim()
+        errore = when {
+            !urlValido(u) -> "L'indirizzo deve iniziare con https:// ed essere completo."
+            t.isBlank() -> "Inserisci il token di lettura."
+            else -> ""
+        }
+        if (errore.isEmpty()) onSalva(u, t, aggiornaDopo)
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Button(onClick = onIndietro) { Text("← Agenda") }
+        Spacer(Modifier.height(14.dp))
+        Text("Collegamento backend", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "L'app legge i post futuri dal backend. Il token si inserisce una volta sola " +
+                "e resta salvato in privato su questo telefono: non è scritto nel codice dell'app.",
+            color = Color.LightGray
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Badge(
+                "● $fonte",
+                when (fonte) {
+                    "Online" -> Verde
+                    "Cache" -> Giallo
+                    else -> Color.LightGray
+                }
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(messaggio, color = Color.LightGray, fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(18.dp))
+        OutlinedTextField(
+            value = url,
+            onValueChange = { url = it },
+            label = { Text("Indirizzo backend") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(14.dp))
+        OutlinedTextField(
+            value = token,
+            onValueChange = { token = it },
+            label = { Text("Token di lettura") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (errore.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Text(errore, color = Color(0xFFF87171))
+        }
+        Spacer(Modifier.height(20.dp))
+        Button(onClick = { salva(true) }, modifier = Modifier.fillMaxWidth()) {
+            Text("Salva e aggiorna")
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(onClick = { salva(false) }, modifier = Modifier.fillMaxWidth()) {
+            Text("Salva senza aggiornare")
+        }
+        if (tokenIniziale.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(onClick = onCancellaToken, modifier = Modifier.fillMaxWidth()) {
+                Text("Cancella token dal telefono")
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            "Senza rete l'app mostra l'ultimo elenco scaricato (Cache); " +
+                "se non ha mai scaricato nulla, usa i dati inclusi nell'app (Offline).",
+            color = Color.LightGray, fontSize = 13.sp
+        )
+    }
+}
+
+// ---------- Dati: rete, cache, asset ----------
+
+fun urlValido(u: String): Boolean =
+    u.trim().startsWith("https://") &&
+        runCatching { URL(u.trim()).host.isNotBlank() }.getOrDefault(false)
+
+fun scaricaPost(url: String, token: String): String {
+    val connessione = URL(url).openConnection() as HttpURLConnection
+    try {
+        connessione.requestMethod = "GET"
+        connessione.connectTimeout = 10_000
+        connessione.readTimeout = 15_000
+        connessione.setRequestProperty("Authorization", "Bearer $token")
+        connessione.setRequestProperty("Accept", "application/json")
+        val codice = connessione.responseCode
+        if (codice == 401 || codice == 403) {
+            throw IllegalStateException("Token non accettato dal backend (HTTP $codice). Controllalo in Collegamento.")
+        }
+        if (codice != 200) {
+            throw IllegalStateException("Backend non raggiungibile correttamente (HTTP $codice).")
+        }
+        return connessione.inputStream.bufferedReader(Charsets.UTF_8).readText()
+    } catch (e: IllegalStateException) {
+        throw e
+    } catch (e: Exception) {
+        throw IllegalStateException("Connessione non riuscita: controllo rete o indirizzo backend.")
+    } finally {
+        connessione.disconnect()
+    }
+}
+
+fun salvaCache(ctx: Context, json: String) {
+    val tmp = File(ctx.filesDir, "$FILE_CACHE.tmp")
+    tmp.writeText(json, Charsets.UTF_8)
+    val destinazione = File(ctx.filesDir, FILE_CACHE)
+    if (!tmp.renameTo(destinazione)) {
+        destinazione.writeText(json, Charsets.UTF_8)
+        tmp.delete()
+    }
+}
+
+fun caricaCache(ctx: Context): List<Post>? = runCatching {
+    val f = File(ctx.filesDir, FILE_CACHE)
+    if (!f.exists()) return null
+    analizzaPost(f.readText(Charsets.UTF_8)).takeIf { it.isNotEmpty() }
+}.getOrNull()
+
+fun caricaAsset(ctx: Context): List<Post> = runCatching {
+    analizzaPost(ctx.assets.open("dati.json").bufferedReader().readText())
+}.getOrDefault(emptyList())
+
+// Accetta sia un elenco JSON diretto sia un oggetto con chiave posts/items/data,
+// e sia i campi italiani dell'app sia quelli inglesi del backend.
+fun analizzaPost(json: String): List<Post> {
+    val testo = json.trim()
+    val elenco: JSONArray = if (testo.startsWith("[")) {
+        JSONArray(testo)
+    } else {
+        val oggetto = JSONObject(testo)
+        oggetto.optJSONArray("posts")
+            ?: oggetto.optJSONArray("items")
+            ?: oggetto.optJSONArray("data")
+            ?: JSONArray()
+    }
+    val posts = mutableListOf<Post>()
+    for (i in 0 until elenco.length()) {
+        val o = elenco.optJSONObject(i) ?: continue
+        val (data, ora) = dataOra(o)
+        if (data.isBlank() || ora.isBlank()) continue
+        if (runCatching { LocalDateTime.parse("${data}T$ora") }.isFailure) continue
+
+        var immagine = o.optString("immagine").ifBlank { o.optString("image") }
+        var imageUrl = o.optString("imageUrl").ifBlank { o.optString("image_url") }
+        if (imageUrl.isBlank() && immagine.startsWith("http")) {
+            imageUrl = immagine
+            immagine = ""
+        }
+
+        val titolo = o.optString("title")
+        val corpo = o.optString("testo").ifBlank { o.optString("body") }.ifBlank { o.optString("text") }
+        val testoPost = when {
+            corpo.isNotBlank() && titolo.isNotBlank() && !corpo.startsWith(titolo) -> "$titolo\n\n$corpo"
+            corpo.isNotBlank() -> corpo
+            else -> titolo
+        }
+        val rubrica = o.optString("rubrica")
+            .ifBlank { o.optString("channel") }
+            .ifBlank { o.optString("category") }
+            .ifBlank { "Post" }
+            .replaceFirstChar { it.uppercase() }
+
+        posts += Post(
+            data = data,
+            ora = ora,
+            rubrica = rubrica,
+            id = o.optString("id"),
+            immagine = immagine,
+            testo = testoPost,
+            imageUrl = imageUrl,
+            status = o.optString("status").ifBlank { o.optString("stato") }.trim().lowercase()
+        )
+    }
+    return posts.sortedBy { it.quando }
+}
+
+private fun dataOra(o: JSONObject): Pair<String, String> {
+    var data = o.optString("data").ifBlank { o.optString("date") }
+    var ora = normalizzaOra(o.optString("ora").ifBlank { o.optString("time") })
+    if (data.isBlank() || ora.isBlank()) {
+        val quando = o.optString("scheduledAt")
+            .ifBlank { o.optString("scheduled_at") }
+            .ifBlank { o.optString("datetime") }
+        if (quando.isNotBlank()) {
+            val roma = ZoneId.of("Europe/Rome")
+            val locale: LocalDateTime? =
+                runCatching { OffsetDateTime.parse(quando).atZoneSameInstant(roma).toLocalDateTime() }.getOrNull()
+                    ?: runCatching { Instant.parse(quando).atZone(roma).toLocalDateTime() }.getOrNull()
+                    ?: runCatching { LocalDateTime.parse(quando) }.getOrNull()
+            if (locale != null) {
+                if (data.isBlank()) data = locale.toLocalDate().toString()
+                if (ora.isBlank()) ora = locale.format(DateTimeFormatter.ofPattern("HH:mm"))
+            }
+        }
+    }
+    return data to ora
+}
+
+private fun normalizzaOra(grezza: String): String {
+    val t = grezza.trim()
+    if (t.length < 4) return ""
+    val corta = t.substring(0, minOf(5, t.length))
+    return if (corta.length == 4 && corta[1] == ':') "0$corta" else corta
+}
+
+// ---------- Immagini ----------
+
+// Cache in memoria delle immagini remote: niente riscaricamenti scorrendo l'elenco.
+private object CacheImmagini {
+    private val cache = object : LruCache<String, Bitmap>(16 * 1024) {
+        override fun sizeOf(chiave: String, bitmap: Bitmap): Int = bitmap.byteCount / 1024
+    }
+
+    fun get(url: String): Bitmap? = cache.get(url)
+    fun put(url: String, bitmap: Bitmap) {
+        cache.put(url, bitmap)
+    }
+}
+
+@Composable
+fun PostImg(p: Post, mod: Modifier) {
+    when {
+        p.imageUrl.startsWith("https://") -> RemoteImg(p.imageUrl, mod)
+        p.immagine.isNotBlank() -> AssetImg("immagini/${p.immagine}", mod, intera = true)
+    }
+}
+
+@Composable
+fun RemoteImg(url: String, mod: Modifier) {
+    var bmp by remember(url) { mutableStateOf<Bitmap?>(CacheImmagini.get(url)) }
+    var fallita by remember(url) { mutableStateOf(false) }
+    LaunchedEffect(url) {
+        if (bmp == null) {
+            esecutoreImmagini.execute {
+                val scaricata = scaricaBitmap(url)
+                if (scaricata != null) CacheImmagini.put(url, scaricata)
+                gestorePrincipale.post {
+                    bmp = scaricata
+                    fallita = scaricata == null
+                }
+            }
+        }
+    }
+    val attuale = bmp
+    if (attuale != null) {
+        Image(
+            attuale.asImageBitmap(), null,
+            mod.aspectRatio(attuale.width.toFloat() / attuale.height.toFloat()),
+            contentScale = ContentScale.FillWidth
+        )
+    } else {
+        Box(mod.aspectRatio(16f / 9f).background(Carta), contentAlignment = Alignment.Center) {
+            Text(if (fallita) "Immagine non disponibile" else "Carico immagine…", color = Azzurro)
+        }
+    }
+}
+
+fun scaricaBitmap(url: String): Bitmap? {
+    if (!url.startsWith("https://")) return null
+    val connessione = try {
+        URL(url).openConnection() as HttpURLConnection
+    } catch (e: Exception) {
+        return null
+    }
+    return try {
+        connessione.connectTimeout = 10_000
+        connessione.readTimeout = 15_000
+        if (connessione.responseCode != 200) {
+            null
+        } else {
+            // Lettura con tetto di sicurezza, poi decodifica ridimensionata se enorme.
+            val massimo = 20 * 1024 * 1024
+            val flusso = connessione.inputStream
+            val buffer = ByteArray(16 * 1024)
+            val uscita = java.io.ByteArrayOutputStream()
+            var totale = 0
+            while (true) {
+                val letti = flusso.read(buffer)
+                if (letti < 0) break
+                totale += letti
+                if (totale > massimo) return null
+                uscita.write(buffer, 0, letti)
+            }
+            val byte = uscita.toByteArray()
+            val confini = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(byte, 0, byte.size, confini)
+            var campione = 1
+            while (confini.outWidth / campione > 1600 || confini.outHeight / campione > 1600) {
+                campione *= 2
+            }
+            BitmapFactory.decodeByteArray(
+                byte, 0, byte.size,
+                BitmapFactory.Options().apply { inSampleSize = campione }
+            )
+        }
+    } catch (e: Exception) {
+        null
+    } finally {
+        connessione.disconnect()
+    }
+}
+
+@Composable
+fun Badge(t: String, c: Color) {
+    Surface(color = c, shape = RoundedCornerShape(50)) {
+        Text(
+            t, color = Blu, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp), fontSize = 12.sp
+        )
+    }
+}
+
+@Composable
+fun AssetImg(path: String, mod: Modifier, intera: Boolean = false) {
+    val ctx = LocalContext.current
+    val bmp = remember(path) {
+        runCatching {
+            val b = android.util.Base64.decode(
+                ctx.assets.open("$path.b64").bufferedReader().readText(),
+                android.util.Base64.DEFAULT
+            )
+            BitmapFactory.decodeByteArray(b, 0, b.size)
+        }.getOrNull()
+    }
+    if (bmp != null) {
+        val m = if (intera) mod.aspectRatio(bmp.width.toFloat() / bmp.height.toFloat()) else mod
+        Image(bmp.asImageBitmap(), null, m, contentScale = if (intera) ContentScale.FillWidth else ContentScale.Crop)
+    } else {
+        Box(mod.background(Carta), contentAlignment = Alignment.Center) { Text("👽 CosmoNet", color = Azzurro) }
+    }
+}
+
+fun giorno(d: String): String =
+    LocalDate.parse(d)
+        .format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.ITALIAN))
+        .replaceFirstChar { it.uppercase() }
+
+@Composable
+fun Anteprima(p: Post, indietro: () -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Button(onClick = indietro) { Text("← Agenda") }
+        Spacer(Modifier.height(14.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(20.dp)) {
+            Column(Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AssetImg("logo.png", Modifier.size(48.dp).clip(CircleShape))
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text("Cosmonet.Info", color = Color.Black, fontWeight = FontWeight.Bold)
+                        Text("${giorno(p.data)} · ${p.ora} · 🌍", color = Color.Gray, fontSize = 13.sp)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(p.testo, color = Color.Black)
+            }
+            PostImg(p, Modifier.fillMaxWidth())
+            Row(Modifier.padding(16.dp)) {
+                Text("👍 Mi piace", color = Color.Gray)
+                Spacer(Modifier.weight(1f))
+                Text("💬 Commenta", color = Color.Gray)
+                Spacer(Modifier.weight(1f))
+                Text("↗ Condividi", color = Color.Gray)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("Rubrica: ${p.rubrica}")
+        Text("Stato: ${p.statoEtichetta}")
+        if (p.id.isNotBlank()) Text("ID: ${p.id}", color = Color.LightGray, fontSize = 13.sp)
+    }
+}
+
+@Composable
+fun Statistiche(posts: List<Post>, indietro: () -> Unit) {
+    val perRubrica = posts.groupingBy { it.rubrica }.eachCount().entries.sortedByDescending { it.value }
+    val max = perRubrica.maxOfOrNull { it.value } ?: 1
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Button(onClick = indietro) { Text("← Agenda") }
+        Spacer(Modifier.height(14.dp))
+        Text("Statistiche agenda", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Stat("Totale", posts.size, Modifier.weight(1f))
+            Stat("Programmati", posts.count { !it.uscito }, Modifier.weight(1f))
+            Stat("Usciti", posts.count { it.uscito }, Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(20.dp))
+        Text("Post per rubrica", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Azzurro)
+        perRubrica.forEach { (r, n) ->
+            Spacer(Modifier.height(10.dp))
+            Row {
+                Text(r, Modifier.weight(1f))
+                Text("$n", fontWeight = FontWeight.Bold)
+            }
+            LinearProgressIndicator(
+                progress = { n.toFloat() / max },
+                Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50)),
+                color = Azzurro, trackColor = Carta
+            )
+        }
+        if (posts.isNotEmpty()) {
+            Spacer(Modifier.height(20.dp))
+            Text("Periodo: ${posts.minOf { it.data }} → ${posts.maxOf { it.data }}", color = Color.LightGray)
+        }
+    }
+}
+
+@Composable
+fun Stat(t: String, n: Int, mod: Modifier) {
+    Card(mod, colors = CardDefaults.cardColors(containerColor = Carta), shape = RoundedCornerShape(18.dp)) {
+        Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("$n", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Azzurro)
+            Text(t)
+        }
+    }
+}

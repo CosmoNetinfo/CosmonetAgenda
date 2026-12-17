@@ -1,1 +1,18 @@
-{"description":"Backend sicuro CosmonetAgenda: REST /api/posts + MCP /mcp, zero dipendenze, token solo da variabile d'ambiente.","engines":{"node":">=20"},"name":"cosmonet-agenda-backend","private":true,"scripts":{"start":"node src/server.js","test":"node --test"},"type":"module","version":"1.0.0"}
+{
+  "name": "cosmonet-agenda-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Backend sicuro CosmonetAgenda: REST /api/posts + /api/app-posts + MCP /mcp, storage Vercel Blob privato (fallback file locale), token separati lettura/scrittura solo da ambiente.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test",
+    "seed": "node scripts/generate-seed.mjs"
+  },
+  "dependencies": {
+    "@vercel/blob": "2.9.0"
+  }
+}

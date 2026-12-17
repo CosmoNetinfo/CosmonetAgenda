@@ -1,4 +1,6 @@
 .env
-data/
 node_modules/
 *.log
+# Dati runtime locali mai nel repo; il seed iniziale sì.
+data/*
+!data/seed-posts.json
