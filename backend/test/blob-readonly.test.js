@@ -28,7 +28,16 @@ async function withServer(options, fn) {
   }
 }
 
+// Errore come quello vero di @vercel/blob: la classe non imposta
+// err.name (resta "Error"), niente status HTTP, solo messaggio.
+class BlobPreconditionFailedError extends Error {
+  constructor() { super('Vercel Blob: Precondition failed: ETag mismatch.'); }
+}
+
 // Client @vercel/blob finto: verifica access privato/no-cache/overwrite.
+// Come il vero: get() restituisce l'etag dell'header HTTP (formato weak
+// W/"..."), head() e put() usano l'etag canonico; ifMatch con l'etag di
+// get() fallisce. Era il bug che bloccava le scritture in produzione.
 class FakeBlob {
   constructor() { this.map = new Map(); this.version = 0; this.onPut = null; }
   async get(pathname, options) {
@@ -39,8 +48,13 @@ class FakeBlob {
     return {
       statusCode: 200,
       stream: new Response(entry.text).body,
-      blob: { pathname, etag: entry.etag },
+      blob: { pathname, etag: `W/"${entry.etag}"` },
     };
+  }
+  async head(pathname) {
+    const entry = this.map.get(pathname);
+    if (!entry) throw new Error('Vercel Blob: The requested blob does not exist');
+    return { pathname, etag: entry.etag };
   }
   async list({ prefix }) {
     return {
@@ -60,9 +74,7 @@ class FakeBlob {
       throw new Error('Blob already exists');
     }
     if (options.ifMatch && existing && options.ifMatch !== existing.etag) {
-      const err = new Error('precondition failed');
-      err.name = 'BlobPreconditionFailedError';
-      throw err;
+      throw new BlobPreconditionFailedError();
     }
     const etag = `etag-${++this.version}`;
     this.map.set(pathname, { text: String(body), etag });
@@ -261,4 +273,22 @@ test('BlobStore: conflitto ETag => ricarica e riprova senza perdere scritture', 
   await store.mutate((posts) => createPost(posts, { id: 'mio', title: 'Mio' }, 'rest'));
   const ids = (await store.list()).map((p) => p.id).sort();
   assert.deepEqual(ids, ['altra-istanza', 'mio']);
+});
+
+test('BlobStore: scrittura ok anche se etag get() è weak e head() manca', async () => {
+  // Client senza head(): ifMatch con etag weak fallisce sempre, ma il
+  // contenuto non cambia tra un tentativo e l'altro, quindi il fallback
+  // a contenuto invariato deve far riuscire la scrittura (bug produzione
+  // 17 dicembre 2026: upsert MCP "Errore interno", post mai entrato).
+  const fake = new FakeBlob();
+  fake.head = undefined;
+  const store = new BlobStore({ client: fake, seedPosts: [] });
+  await store.list(); // crea agenda/posts.json vuoto
+  const { createPost } = await import('../src/posts.js');
+  const created = await store.mutate((posts) => createPost(posts, { id: 'prova', title: 'Prova' }, 'mcp'));
+  assert.equal(created.id, 'prova');
+  assert.deepEqual((await store.list()).map((p) => p.id), ['prova']);
+  // Seconda scrittura (audit già esistente): deve riuscire anche lei.
+  await store.mutate((posts) => createPost(posts, { id: 'prova-2', title: 'Prova 2' }, 'mcp'));
+  assert.deepEqual((await store.list()).map((p) => p.id).sort(), ['prova', 'prova-2']);
 });

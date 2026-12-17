@@ -1,7 +1,9 @@
 package info.cosmonet.agenda
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.Handler
@@ -37,10 +39,20 @@ import java.util.concurrent.Executors
 // Il token NON sta nel codice: lo inserisce Daniele una volta e resta nelle
 // SharedPreferences private dell'app.
 const val URL_BACKEND_PREDEFINITO = "https://cosmonet-agenda-backend.vercel.app/api/app-posts"
+
+// Controllo aggiornamenti gratuito: l'app chiede a GitHub l'ultima
+// release pubblica e, se è più nuova, avvisa e apre il download dell'APK.
+// L'installazione la conferma sempre Android (fuori dal Play Store non
+// esiste installazione silenziosa per un'app normale).
+const val URL_ULTIMA_RELEASE =
+    "https://api.github.com/repos/CosmoNetinfo/CosmonetAgenda/releases/latest"
 private const val PREFS = "cosmonet_agenda"
 private const val CHIAVE_URL = "backend_url"
 private const val CHIAVE_TOKEN = "read_token"
+private const val CHIAVE_AGGIORNAMENTO_RIMANDATO = "aggiornamento_rimandato"
 private const val FILE_CACHE = "ultimi-post.json"
+
+data class Aggiornamento(val versione: String, val urlApk: String)
 
 data class Post(
     val data: String,
@@ -119,6 +131,8 @@ fun Agenda() {
     var collegamento by remember { mutableStateOf(false) }
     var vistaGiorno by remember { mutableStateOf(true) }
     var dataSelezionata by remember { mutableStateOf<String?>(null) }
+    var aggiornamento by remember { mutableStateOf<Aggiornamento?>(null) }
+    val versioneApp = remember { versioneInstallata(ctx) }
 
     fun aggiorna(urlDaUsare: String, tokenDaUsare: String) {
         if (caricamento) return
@@ -160,6 +174,20 @@ fun Agenda() {
 
     // Se il collegamento è già salvato, prova subito ad aggiornare all'apertura.
     LaunchedEffect(Unit) { if (token.isNotBlank()) aggiorna(backendUrl, token) }
+
+    // Controllo aggiornamenti all'apertura, in silenzio: se GitHub non
+    // risponde o non c'è nulla di nuovo, non succede niente. Se Daniele
+    // rimanda una versione, quella non viene più riproposta.
+    LaunchedEffect(Unit) {
+        esecutoreRete.execute {
+            val trovato = runCatching { cercaAggiornamento(versioneApp) }.getOrNull()
+            if (trovato != null &&
+                prefs.getString(CHIAVE_AGGIORNAMENTO_RIMANDATO, null) != trovato.versione
+            ) {
+                gestorePrincipale.post { aggiornamento = trovato }
+            }
+        }
+    }
 
     val rubriche = listOf("Tutti") + posts.map { it.rubrica }.distinct()
     val filtroEffettivo = if (filtro in rubriche) filtro else "Tutti"
@@ -213,7 +241,7 @@ fun Agenda() {
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text("Cosmonet Agenda", fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                            Text("Post programmati e usciti 👽", color = Azzurro)
+                            Text("Post programmati e usciti 👽 · v$versioneApp", color = Azzurro)
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -247,6 +275,51 @@ fun Agenda() {
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                         ) { Text("Statistiche", fontSize = 13.sp) }
+                    }
+                    aggiornamento?.let { nuovo ->
+                        Spacer(Modifier.height(12.dp))
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = Carta),
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(14.dp)) {
+                                Text(
+                                    "⬆️ Nuova versione ${nuovo.versione} disponibile",
+                                    fontWeight = FontWeight.Bold, color = Verde
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "Hai la v$versioneApp. Tocca Scarica APK: si apre il " +
+                                        "download ufficiale su GitHub e Android ti chiederà " +
+                                        "di confermare l'installazione sopra questa versione. " +
+                                        "I dati e il collegamento restano.",
+                                    color = Color.LightGray, fontSize = 13.sp
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            runCatching {
+                                                ctx.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(nuovo.urlApk))
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Scarica APK", fontSize = 13.sp) }
+                                    OutlinedButton(
+                                        onClick = {
+                                            prefs.edit()
+                                                .putString(CHIAVE_AGGIORNAMENTO_RIMANDATO, nuovo.versione)
+                                                .apply()
+                                            aggiornamento = null
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Più tardi", fontSize = 13.sp) }
+                                }
+                            }
+                        }
                     }
                     Spacer(Modifier.height(12.dp))
                     Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -495,6 +568,62 @@ fun scaricaPost(url: String, token: String): String {
         throw e
     } catch (e: Exception) {
         throw IllegalStateException("Connessione non riuscita: controllo rete o indirizzo backend.")
+    } finally {
+        connessione.disconnect()
+    }
+}
+
+// ---------- Aggiornamenti da GitHub Releases ----------
+
+fun versioneInstallata(ctx: Context): String = runCatching {
+    @Suppress("DEPRECATION")
+    ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "0"
+}.getOrDefault("0")
+
+// Confronto numerico pezzo per pezzo: "1.2.0" > "1.1.1", "v1.2" = "1.2.0".
+fun versionePiuNuova(candidata: String, installata: String): Boolean {
+    fun pezzi(v: String) = v.trim().removePrefix("v").removePrefix("V")
+        .split(".").map { it.takeWhile { c -> c.isDigit() }.toIntOrNull() ?: 0 }
+    val a = pezzi(candidata)
+    val b = pezzi(installata)
+    for (i in 0 until maxOf(a.size, b.size)) {
+        val x = a.getOrElse(i) { 0 }
+        val y = b.getOrElse(i) { 0 }
+        if (x != y) return x > y
+    }
+    return false
+}
+
+// Chiede l'ultima release pubblica; ritorna l'aggiornamento solo se è più
+// nuovo e contiene un APK scaricabile da github.com. Altrimenti null.
+fun cercaAggiornamento(versioneApp: String): Aggiornamento? {
+    val connessione = URL(URL_ULTIMA_RELEASE).openConnection() as HttpURLConnection
+    try {
+        connessione.requestMethod = "GET"
+        connessione.connectTimeout = 10_000
+        connessione.readTimeout = 15_000
+        connessione.setRequestProperty("Accept", "application/vnd.github+json")
+        connessione.setRequestProperty("User-Agent", "CosmonetAgenda-Android")
+        if (connessione.responseCode != 200) return null
+        val release = JSONObject(
+            connessione.inputStream.bufferedReader(Charsets.UTF_8).readText()
+        )
+        if (release.optBoolean("draft") || release.optBoolean("prerelease")) return null
+        val versione = release.optString("tag_name").trim().removePrefix("v")
+        if (versione.isBlank() || !versionePiuNuova(versione, versioneApp)) return null
+        val assets = release.optJSONArray("assets") ?: return null
+        for (i in 0 until assets.length()) {
+            val asset = assets.optJSONObject(i) ?: continue
+            val nome = asset.optString("name")
+            val url = asset.optString("browser_download_url")
+            val host = runCatching { URL(url).host }.getOrNull()
+            if (nome.endsWith(".apk", ignoreCase = true) &&
+                url.startsWith("https://") && host == "github.com"
+            ) {
+                return Aggiornamento(versione, url)
+            }
+        }
+        return null
     } finally {
         connessione.disconnect()
     }

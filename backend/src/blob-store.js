@@ -4,9 +4,12 @@
 // - get con useCache: false: si legge sempre l'ultima versione (niente CDN).
 // - put con allowOverwrite + cacheControlMaxAge minimo (60s, il minimo
 //   accettato dall'SDK; le letture bypassano comunque la cache).
-// - Concorrenza ottimistica: put con ifMatch=<etag letto>; se un'altra
+// - Concorrenza ottimistica: put con ifMatch=<etag di head()>; se un'altra
 //   istanza ha scritto nel frattempo, si ricarica e si riprova (max 3).
-//   Resta un modello a singolo scrittore logico: vedi README.
+//   L'etag dell'header HTTP di get() può avere formato diverso (es. weak
+//   W/"...") e far fallire ifMatch: per scrivere si usa quello di head(),
+//   come nell'esempio ufficiale Vercel. Resta un modello a singolo
+//   scrittore logico: vedi README.
 // Il client è iniettabile per i test; di default è @vercel/blob, che legge
 // BLOB_READ_WRITE_TOKEN (o OIDC: VERCEL_OIDC_TOKEN + BLOB_STORE_ID) da env.
 
@@ -22,8 +25,15 @@ export function blobConfiguredFromEnv(env = process.env) {
   );
 }
 
+// Attenzione: le classi errore di @vercel/blob NON impostano err.name
+// (resta "Error") e non portano lo status HTTP: si riconoscono dal nome
+// del costruttore e dal messaggio. Senza questo, il retry su conflitto
+// ETag non scattava mai e ogni scrittura in conflitto falliva subito.
 const isPreconditionFailed = (err) =>
-  err?.name === 'BlobPreconditionFailedError' || err?.status === 412 || err?.statusCode === 412;
+  err?.name === 'BlobPreconditionFailedError' ||
+  err?.constructor?.name === 'BlobPreconditionFailedError' ||
+  err?.status === 412 || err?.statusCode === 412 ||
+  /precondition failed: etag mismatch/i.test(String(err?.message ?? ''));
 const isAlreadyExists = (err) =>
   isPreconditionFailed(err) || /already exists/i.test(String(err?.message ?? ''));
 
@@ -67,8 +77,12 @@ export class BlobStore {
     return run;
   }
 
-  /** Legge un blob privato senza cache. Ritorna { text, etag } o null. */
-  async #readText(pathname) {
+  /**
+   * Legge un blob privato senza cache. Ritorna { text, etag } o null.
+   * Con etagPerScrittura, l'etag viene da head() (formato canonico API,
+   * quello atteso da put ifMatch), non dall'header HTTP di get().
+   */
+  async #readText(pathname, { etagPerScrittura = false } = {}) {
     const sdk = await this.#sdk();
     const result = await sdk.get(pathname, {
       access: 'private',
@@ -76,7 +90,17 @@ export class BlobStore {
       ...this.#authOptions(),
     });
     if (!result || result.statusCode !== 200 || !result.stream) return null;
-    return { text: await streamToText(result.stream), etag: result.blob?.etag ?? null };
+    let etag = result.blob?.etag ?? null;
+    if (etagPerScrittura && typeof sdk.head === 'function') {
+      try {
+        const meta = await sdk.head(pathname, { ...this.#authOptions() });
+        if (meta?.etag) etag = meta.etag;
+      } catch {
+        // head non riuscito: si prova con l'etag di get(); il retry su
+        // conflitto e il fallback a contenuto invariato coprono il resto.
+      }
+    }
+    return { text: await streamToText(result.stream), etag };
   }
 
   async #writeText(pathname, text, contentType, { etag = null, createOnly = false } = {}) {
@@ -97,8 +121,8 @@ export class BlobStore {
    * verifica con list() e crea il documento dal seed (create-only, così
    * due istanze al primo avvio non si sovrascrivono).
    */
-  async #load() {
-    const found = await this.#readText(this.pathname);
+  async #load({ etagPerScrittura = false } = {}) {
+    const found = await this.#readText(this.pathname, { etagPerScrittura });
     if (found) {
       const parsed = JSON.parse(found.text);
       if (!parsed || !Array.isArray(parsed.posts)) {
@@ -129,11 +153,13 @@ export class BlobStore {
   async #audit(entry) {
     const line = JSON.stringify(entry);
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+      let current = null;
+      let text = null;
       try {
-        const current = await this.#readText(this.auditPathname);
+        current = await this.#readText(this.auditPathname, { etagPerScrittura: true });
         const lines = current?.text ? current.text.split('\n').filter(Boolean) : [];
         lines.push(line);
-        const text = lines.slice(-MAX_AUDIT_LINES).join('\n') + '\n';
+        text = lines.slice(-MAX_AUDIT_LINES).join('\n') + '\n';
         await this.#writeText(this.auditPathname, text, 'application/x-ndjson', {
           etag: current?.etag ?? null,
           createOnly: !current,
@@ -141,8 +167,19 @@ export class BlobStore {
         return;
       } catch (err) {
         if (isAlreadyExists(err) && attempt < MAX_ATTEMPTS) continue;
+        // Come per i post: etag non accettato ma contenuto invariato =>
+        // scrittura senza ifMatch, così l'audit non si perde.
+        if (isPreconditionFailed(err) && current && text) {
+          try {
+            const fresh = await this.#readText(this.auditPathname, { etagPerScrittura: true });
+            if (fresh?.text === current.text) {
+              await this.#writeText(this.auditPathname, text, 'application/x-ndjson', {});
+              return;
+            }
+          } catch { /* sotto: log e basta */ }
+        }
         // L'audit non deve far fallire una scrittura già riuscita.
-        console.error('[agenda] audit Blob non scritto:', err?.name ?? 'errore');
+        console.error('[agenda] audit Blob non scritto:', err?.constructor?.name ?? err?.name ?? 'errore');
         return;
       }
     }
@@ -161,7 +198,8 @@ export class BlobStore {
   mutate(mutator) {
     return this.#enqueue(async () => {
       for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
-        const { posts, etag } = await this.#load();
+        const { posts, etag } = await this.#load({ etagPerScrittura: true });
+        const base = structuredClone(posts);
         const outcome = mutator(posts); // se lancia: niente scritto
         try {
           await this.#writeText(
@@ -169,8 +207,25 @@ export class BlobStore {
             'application/json', { etag },
           );
         } catch (err) {
-          if (isPreconditionFailed(err) && attempt < MAX_ATTEMPTS) continue;
-          throw err;
+          if (!isPreconditionFailed(err)) throw err;
+          if (attempt < MAX_ATTEMPTS) continue;
+          // Ultimo tentativo fallito per ETag: se ricaricando il contenuto
+          // è identico a quello di partenza, nessuno ha scritto davvero
+          // nel frattempo (era solo un etag in formato non accettato):
+          // si riapplica il mutator sui dati freschi e si scrive senza
+          // ifMatch. Se il contenuto è cambiato, il conflitto è vero.
+          const fresh = await this.#load({ etagPerScrittura: true });
+          if (JSON.stringify(fresh.posts) !== JSON.stringify(base)) throw err;
+          const retryPosts = structuredClone(fresh.posts);
+          const retryOutcome = mutator(retryPosts);
+          await this.#writeText(
+            this.pathname, JSON.stringify({ posts: retryPosts }, null, 2) + '\n',
+            'application/json', {},
+          );
+          if (retryOutcome?.audit) {
+            await this.#audit({ ts: new Date().toISOString(), ...retryOutcome.audit });
+          }
+          return structuredClone(retryOutcome?.result);
         }
         if (outcome?.audit) {
           await this.#audit({ ts: new Date().toISOString(), ...outcome.audit });
