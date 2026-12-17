@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CosmonetAgenda — l'agenda editoriale di Cosmonet.info</title>
+<meta name="description" content="CosmonetAgenda: l'app gratuita per tenere in ordine i post programmati di Cosmonet.info su Facebook, Instagram, Threads e gli altri canali.">
+<style>
+  :root { color-scheme: light dark; --blu: #123a7d; --azzurro: #2f7fe0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         line-height: 1.55; background: #0b1e3f; color: #eef3fb; }
+  main { max-width: 760px; margin: 0 auto; padding: 2.5rem 1.25rem 3.5rem; }
+  h1 { font-size: 2.2rem; margin: 0 0 .4rem; }
+  h2 { font-size: 1.3rem; margin: 2.2rem 0 .6rem; }
+  .sottotitolo { font-size: 1.12rem; color: #bcd2f2; margin-top: 0; }
+  .scarica { display: inline-block; margin: 1.4rem 0 .4rem; padding: .9rem 1.6rem;
+             background: var(--azzurro); color: #fff; font-weight: 700; font-size: 1.1rem;
+             border-radius: .7rem; text-decoration: none; }
+  .scarica:hover, .scarica:focus { background: #4a93e8; }
+  .nota { font-size: .92rem; color: #9db8dd; }
+  ul { padding-left: 1.2rem; }
+  li { margin: .35rem 0; }
+  .carta { background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.14);
+           border-radius: .9rem; padding: 1rem 1.2rem; margin-top: 1rem; }
+  a { color: #8fc0ff; }
+  footer { margin-top: 3rem; font-size: .92rem; color: #9db8dd; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🪐 CosmonetAgenda</h1>
+  <p class="sottotitolo">L'agenda editoriale di <strong>Cosmonet.info</strong>:
+  tutti i post programmati in un unico posto, senza perdere il filo tra
+  Facebook, Instagram, Threads, Telegram e gli altri canali.</p>
+
+  <!-- Link segnaposto: aggiornare con la release GitHub vera quando l'APK è pubblicato. -->
+  <a class="scarica" href="https://github.com/CosmoNetinfo/CosmonetAgenda/releases/latest">
+    ⬇️ Scarica l'APK per Android</a>
+  <p class="nota">Download gratuito dalla pagina delle release su GitHub
+  (link provvisorio, da aggiornare alla prima release pubblicata).
+  L'app non è sul Play Store: si installa dal file APK.</p>
+
+  <h2>Cosa fa</h2>
+  <ul>
+    <li>Elenco dei post con titolo, testo, canale, stato (bozza, programmato,
+        pubblicato, archiviato) e data di uscita.</li>
+    <li>Vista d'insieme del calendario editoriale: cosa esce oggi, cosa manca,
+        cosa è già uscito.</li>
+    <li>Sincronizzazione con il backend CosmonetAgenda, così agenda e
+        strumenti di lavoro leggono gli stessi dati.</li>
+  </ul>
+
+  <div class="carta">
+    <h2 style="margin-top:0">Sicurezza e privacy, in parole semplici</h2>
+    <ul>
+      <li>L'app e il backend custodiscono <strong>solo l'agenda</strong>:
+          nessun token Facebook o di altri social viene chiesto, salvato o
+          trasmesso. L'agenda non pubblica nulla da sola.</li>
+      <li>L'accesso al backend è protetto da un token personale tenuto
+          lato server, mai scritto nel codice.</li>
+      <li>Niente pubblicità, niente tracciamento: è uno strumento di lavoro
+          di Cosmonet.info, gratuito e open source.</li>
+    </ul>
+  </div>
+
+  <h2>Installazione</h2>
+  <ol>
+    <li>Scarica il file APK dal pulsante qui sopra.</li>
+    <li>Aprilo sul telefono e conferma l'installazione (Android può chiedere
+        il permesso di installare da questa fonte: è normale per gli APK
+        fuori dal Play Store).</li>
+    <li>Apri CosmonetAgenda e collega il tuo backend con l'indirizzo e il
+        token che ti sono stati forniti.</li>
+  </ol>
+
+  <footer>
+    CosmonetAgenda fa parte del pianeta
+    <a href="https://www.cosmonet.info/">Cosmonet.info</a> —
+    tecnologia spiegata semplice, gratis e senza pubblicità.
+  </footer>
+</main>
+</body>
+</html>

@@ -1,0 +1,24 @@
+# Blueprint Render: servizio web Node con disco persistente per lo store JSON.
+# AGENDA_TOKEN va inserita a mano nella dashboard Render (sync: false =
+# Render la chiede alla creazione e non la salva nel repository).
+services:
+  - type: web
+    name: cosmonet-agenda
+    runtime: node
+    plan: starter
+    buildCommand: "true"
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: AGENDA_TOKEN
+        sync: false
+      - key: AGENDA_DATA_FILE
+        value: /var/data/posts.json
+      - key: AGENDA_AUDIT_FILE
+        value: /var/data/audit.log
+    disk:
+      name: agenda-data
+      mountPath: /var/data
+      sizeGB: 1

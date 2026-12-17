@@ -1,0 +1,8 @@
+local.properties
+.gradle/
+app/build/
+build/
+*.apk
+node_modules/
+backend/data.json
+backend/audit.log
