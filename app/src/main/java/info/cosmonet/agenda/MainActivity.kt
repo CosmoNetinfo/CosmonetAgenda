@@ -117,6 +117,8 @@ fun Agenda() {
     var sel by remember { mutableStateOf<Post?>(null) }
     var stats by remember { mutableStateOf(false) }
     var collegamento by remember { mutableStateOf(false) }
+    var vistaGiorno by remember { mutableStateOf(true) }
+    var dataSelezionata by remember { mutableStateOf<String?>(null) }
 
     fun aggiorna(urlDaUsare: String, tokenDaUsare: String) {
         if (caricamento) return
@@ -162,6 +164,15 @@ fun Agenda() {
     val rubriche = listOf("Tutti") + posts.map { it.rubrica }.distinct()
     val filtroEffettivo = if (filtro in rubriche) filtro else "Tutti"
     val visibili = if (filtroEffettivo == "Tutti") posts else posts.filter { it.rubrica == filtroEffettivo }
+    val giorni = visibili.groupBy { it.data }.toSortedMap()
+    val oggi = LocalDate.now(ZoneId.of("Europe/Rome")).toString()
+    val dataEffettiva = when {
+        dataSelezionata in giorni -> dataSelezionata
+        oggi in giorni -> oggi
+        else -> giorni.keys.firstOrNull { it >= oggi } ?: giorni.keys.lastOrNull()
+    }
+    val postGiorno = dataEffettiva?.let { giorni[it].orEmpty() }.orEmpty()
+    val daMostrare = if (vistaGiorno) postGiorno else visibili
 
     MaterialTheme(
         colorScheme = darkColorScheme(
@@ -244,19 +255,99 @@ fun Agenda() {
                             Spacer(Modifier.width(8.dp))
                         }
                     }
-                    Text(
-                        "${visibili.count { !it.uscito }} programmati · ${visibili.count { it.uscito }} usciti",
-                        color = Color.LightGray,
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = vistaGiorno,
+                            onClick = { vistaGiorno = true },
+                            label = { Text("📅 Giorno") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = !vistaGiorno,
+                            onClick = { vistaGiorno = false },
+                            label = { Text("☰ Tutti i giorni") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (vistaGiorno) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            giorni.forEach { (data, lista) ->
+                                FilterChip(
+                                    selected = data == dataEffettiva,
+                                    onClick = { dataSelezionata = data },
+                                    label = { Text("${giornoBreve(data)} · ${lista.size}") }
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Card(
+                            Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = Carta),
+                            shape = RoundedCornerShape(20.dp)
+                        ) {
+                            Column(Modifier.padding(16.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    val dateList = giorni.keys.toList()
+                                    val indice = dateList.indexOf(dataEffettiva)
+                                    Button(
+                                        onClick = { dataSelezionata = dateList.getOrNull(indice - 1) },
+                                        enabled = indice > 0,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) { Text("←") }
+                                    Column(
+                                        Modifier.weight(1f),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            dataEffettiva?.let { giorno(it) } ?: "Nessun giorno",
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Azzurro
+                                        )
+                                        Text(
+                                            "${postGiorno.size} post in questo giorno",
+                                            fontSize = 24.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            "${postGiorno.count { !it.uscito }} programmati · ${postGiorno.count { it.uscito }} usciti",
+                                            color = Color.LightGray
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { dataSelezionata = dateList.getOrNull(indice + 1) },
+                                        enabled = indice >= 0 && indice < dateList.lastIndex,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) { Text("→") }
+                                }
+                                if (oggi in giorni && dataEffettiva != oggi) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Button(
+                                        onClick = { dataSelezionata = oggi },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("Vai a oggi") }
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            "${visibili.count { !it.uscito }} programmati · ${visibili.count { it.uscito }} usciti · ${giorni.size} giorni",
+                            color = Color.LightGray,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        if (visibili.isEmpty()) {
+                        if (daMostrare.isEmpty()) {
                             item { Text("Nessun post da mostrare.", color = Color.LightGray) }
                         }
-                        visibili.groupBy { it.data }.forEach { (data, lista) ->
-                            item {
+                        daMostrare.groupBy { it.data }.forEach { (data, lista) ->
+                            if (!vistaGiorno) item {
                                 Text(
-                                    giorno(data), fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                                    "${giorno(data)} · ${lista.size} post", fontSize = 20.sp, fontWeight = FontWeight.Bold,
                                     color = Azzurro, modifier = Modifier.padding(top = 8.dp)
                                 )
                             }
@@ -642,6 +733,11 @@ fun AssetImg(path: String, mod: Modifier, intera: Boolean = false) {
 fun giorno(d: String): String =
     LocalDate.parse(d)
         .format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.ITALIAN))
+        .replaceFirstChar { it.uppercase() }
+
+fun giornoBreve(d: String): String =
+    LocalDate.parse(d)
+        .format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.ITALIAN))
         .replaceFirstChar { it.uppercase() }
 
 @Composable
