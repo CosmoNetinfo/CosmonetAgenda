@@ -17,4 +17,4 @@ dependencies {
 // La CI compila solo assembleRelease: collegando i test unitari a quel task,
 // un crash di logica come quello della 1.2.0 blocca la build invece di
 // arrivare sul telefono. Se un test fallisce, l'APK non viene prodotto.
-tasks.named("assembleRelease") { dependsOn("testReleaseUnitTest") }
+tasks.matching { it.name == "assembleRelease" }.configureEach { dependsOn("testReleaseUnitTest") }
