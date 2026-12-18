@@ -8,11 +8,23 @@ export const CHANNELS = [
   'facebook', 'instagram', 'threads', 'telegram', 'whatsapp',
   'x', 'youtube', 'tiktok', 'blog', 'altro',
 ];
-export const STATUSES = ['draft', 'scheduled', 'published', 'archived'];
+export const STATUSES = [
+  'draft', 'scheduled', 'published', 'archived',
+  // Cancellato da Daniele dall'app: Cosmo NON deve pubblicarlo/programmarlo.
+  'cancelled',
+  // Già programmato/pubblicato sulla piattaforma: Daniele ha chiesto la
+  // cancellazione, Cosmo deve rimuoverlo anche lì e poi marcarlo cancelled.
+  'cancellation_requested',
+];
+export const CANCELLATION_STATUSES = ['cancelled', 'cancellation_requested'];
 
 const ALLOWED_FIELDS = new Set([
   'id', 'title', 'body', 'channel', 'status', 'scheduledAt', 'tags', 'url', 'notes',
   'rubrica', 'imageName', 'imageUrl', 'externalId',
+  // Solo per Cosmo (token scrittura): ripristino esplicito di un post
+  // cancellato da Daniele. Senza questo flag un annullamento non si
+  // può sovrascrivere per sbaglio con un normale upsert.
+  'restore',
 ]);
 const SENSITIVE_KEY = /(token|secret|password|passwd|credential|api[_-]?key|authorization|cookie)/i;
 
@@ -150,6 +162,10 @@ export function validatePostInput(input, { partial = false } = {}) {
     }
     out.externalId = externalId || null;
   }
+  if (input.restore !== undefined) {
+    if (typeof input.restore !== 'boolean') throw bad('restore deve essere true o false.');
+    out.restore = input.restore;
+  }
   return out;
 }
 
@@ -169,6 +185,10 @@ function withDefaults(fields) {
     imageName: fields.imageName ?? '',
     imageUrl: fields.imageUrl ?? null,
     externalId: fields.externalId ?? null,
+    cancelledAt: null,
+    cancelledBy: null,
+    cancellationRequestedAt: null,
+    statusBeforeCancellation: null,
     createdAt: now,
     updatedAt: now,
   };
@@ -180,6 +200,7 @@ export function createPost(posts, input, via) {
   if (fields.id && posts.some((p) => p.id === fields.id)) {
     throw new HttpError(409, 'conflict', `Esiste già un post con id ${fields.id}. Usa PATCH o upsert_post.`);
   }
+  delete fields.restore;
   const post = withDefaults(fields);
   posts.push(post);
   return { result: post, audit: { action: 'post.create', id: post.id, via } };
@@ -194,8 +215,103 @@ export function patchPost(posts, id, input, via) {
     throw bad('id non modificabile con PATCH.');
   }
   delete fields.id;
+  const restore = fields.restore === true;
+  delete fields.restore;
+  // Un post cancellato da Daniele dall'app non torna in vita con un
+  // normale aggiornamento: serve restore:true esplicito (solo Cosmo,
+  // token di scrittura) oppure il pulsante Ripristina nell'app.
+  // Fa eccezione la conferma di cancellazione sulla piattaforma:
+  // cancellation_requested -> cancelled è il completamento atteso.
+  const completingCancellation =
+    post.status === 'cancellation_requested' && fields.status === 'cancelled';
+  if (CANCELLATION_STATUSES.includes(post.status) && !restore && !completingCancellation) {
+    const wantsRevive = fields.status !== undefined && !CANCELLATION_STATUSES.includes(fields.status);
+    const wantsReschedule = fields.scheduledAt !== undefined;
+    if (wantsRevive || wantsReschedule) {
+      throw new HttpError(409, 'cancelled_by_daniele',
+        `Post ${id} cancellato da Daniele dall'app (${post.status}): non va pubblicato né riprogrammato. Per ripristinarlo serve restore:true esplicito.`);
+    }
+  }
+  if (restore && CANCELLATION_STATUSES.includes(post.status)) {
+    fields.status = fields.status && !CANCELLATION_STATUSES.includes(fields.status)
+      ? fields.status
+      : (post.statusBeforeCancellation ?? 'draft');
+    post.cancelledAt = null;
+    post.cancelledBy = null;
+    post.cancellationRequestedAt = null;
+    post.statusBeforeCancellation = null;
+  }
+  if (completingCancellation) {
+    post.cancelledAt = new Date().toISOString();
+    post.cancelledBy = post.cancelledBy ?? 'daniele-app';
+  }
   Object.assign(post, fields, { updatedAt: new Date().toISOString() });
-  return { result: post, audit: { action: 'post.update', id: post.id, via } };
+  return { result: post, audit: { action: restore ? 'post.restore' : 'post.update', id: post.id, via } };
+}
+
+/**
+ * Cancellazione chiesta da Daniele dall'app.
+ * - Bozza o programmato solo in Agenda (nessun externalId): diventa
+ *   subito `cancelled`, Cosmo non deve pubblicarlo/programmarlo.
+ * - Già programmato/pubblicato sulla piattaforma (externalId presente):
+ *   diventa `cancellation_requested`; l'app non può cancellare da sola
+ *   su Facebook/Instagram/Threads, deve farlo Cosmo e poi confermare
+ *   con status=cancelled.
+ * Idempotente: ripeterla su un post già cancellato non cambia nulla.
+ */
+export function cancelPost(posts, id, via) {
+  const post = posts.find((p) => p.id === id);
+  if (!post) throw new HttpError(404, 'not_found', `Post non trovato: ${id}`);
+  if (CANCELLATION_STATUSES.includes(post.status)) {
+    return { result: post, audit: { action: 'post.cancel.duplicate', id: post.id, via } };
+  }
+  const now = new Date().toISOString();
+  post.statusBeforeCancellation = post.status;
+  post.cancelledBy = 'daniele-app';
+  if (post.externalId) {
+    post.status = 'cancellation_requested';
+    post.cancellationRequestedAt = now;
+  } else {
+    post.status = 'cancelled';
+    post.cancelledAt = now;
+    post.cancellationRequestedAt = now;
+  }
+  post.updatedAt = now;
+  return {
+    result: post,
+    audit: {
+      action: post.status === 'cancelled' ? 'post.cancel' : 'post.cancellation_requested',
+      id: post.id, via, channel: post.channel,
+    },
+  };
+}
+
+/** Ripristino dall'app di un post cancellato per sbaglio. */
+export function restorePost(posts, id, via) {
+  const post = posts.find((p) => p.id === id);
+  if (!post) throw new HttpError(404, 'not_found', `Post non trovato: ${id}`);
+  if (!CANCELLATION_STATUSES.includes(post.status)) {
+    return { result: post, audit: { action: 'post.restore.duplicate', id: post.id, via } };
+  }
+  post.status = post.statusBeforeCancellation ?? 'draft';
+  post.cancelledAt = null;
+  post.cancelledBy = null;
+  post.cancellationRequestedAt = null;
+  post.statusBeforeCancellation = null;
+  post.updatedAt = new Date().toISOString();
+  return { result: post, audit: { action: 'post.restore', id: post.id, via } };
+}
+
+/** Coda cancellazioni per Cosmo: da rispettare e da completare. */
+export function listCancellations(posts) {
+  const items = posts
+    .filter((p) => CANCELLATION_STATUSES.includes(p.status))
+    .sort((a, b) => (b.cancellationRequestedAt ?? b.updatedAt).localeCompare(a.cancellationRequestedAt ?? a.updatedAt));
+  return {
+    cancellations: items,
+    total: items.length,
+    pendingOnPlatform: items.filter((p) => p.status === 'cancellation_requested').length,
+  };
 }
 
 /** Upsert per MCP: crea se l'id manca/non esiste, altrimenti aggiorna. */
@@ -248,6 +364,10 @@ export function computeStats(posts) {
     total: posts.length,
     byStatus,
     byChannel,
+    cancellations: {
+      cancelled: byStatus.cancelled ?? 0,
+      cancellationRequested: byStatus.cancellation_requested ?? 0,
+    },
     nextScheduled: upcoming[0]
       ? { id: upcoming[0].id, title: upcoming[0].title, channel: upcoming[0].channel, scheduledAt: upcoming[0].scheduledAt }
       : null,
@@ -278,11 +398,19 @@ export function toAppPost(post) {
     data,
     ora,
     rubrica: post.rubrica ?? '',
+    // id resta quello esterno (compatibilità); agendaId è l'id vero in
+    // Agenda, quello che l'app usa per chiedere la cancellazione.
     id: post.externalId || post.id,
+    agendaId: post.id,
+    externalId: post.externalId ?? null,
+    channel: post.channel ?? 'altro',
+    title: post.title ?? '',
     immagine: post.imageName ?? '',
     testo: post.body ?? '',
     imageUrl: post.imageUrl ?? null,
     status: post.status ?? 'draft',
+    cancelledAt: post.cancelledAt ?? null,
+    cancellationRequestedAt: post.cancellationRequestedAt ?? null,
   };
 }
 

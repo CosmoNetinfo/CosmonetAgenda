@@ -109,7 +109,7 @@ test('MCP: initialize, tools/list, upsert_post, list_posts, stats', async () => 
   const tools = await rpc('tools/list');
   assert.deepEqual(
     tools.body.result.tools.map((t) => t.name),
-    ['list_posts', 'upsert_post', 'stats'],
+    ['list_posts', 'upsert_post', 'cancellations', 'stats'],
   );
 
   const upsert = await rpc('tools/call', {

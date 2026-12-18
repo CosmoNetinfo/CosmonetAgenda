@@ -1,8 +1,11 @@
 // CosmonetAgenda backend: REST /api/posts + /api/app-posts + MCP /mcp.
 // Storage: Vercel Blob privato (persistente) se configurato, altrimenti
 // file JSON locale (sviluppo/test). Auth separata, solo da ambiente:
-// AGENDA_TOKEN = scrittura + MCP, AGENDA_READ_TOKEN = sola lettura GET.
-// Mai hardcoded, mai loggati. Nessun token Facebook qui dentro.
+// AGENDA_TOKEN = scrittura + MCP (Cosmo). AGENDA_READ_TOKEN = token
+// dell'app di Daniele: lettura GET + SOLO cancellazione/ripristino di un
+// post dall'app (niente creazione/modifica). Mai hardcoded, mai loggati.
+// Nessun token Facebook qui dentro: la cancellazione sulla piattaforma
+// la fa Cosmo con i suoi collegamenti, non questo backend.
 import { createServer } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
@@ -13,12 +16,12 @@ import { PREVIEW_IMAGES as PREVIEW_IMAGES_BASE } from './preview-images.js';
 import { PREVIEW_IMAGES_EXTRA } from './preview-images-extra.js';
 import { PREVIEW_IMAGES_LEZIONE8 } from './preview-images-lezione8.js';
 import { PREVIEW_IMAGES_WIFI } from './preview-images-wifi.js';
-import { PREVIEW_IMAGES_JINGLE } from './preview-images-jingle.js';
 
-const PREVIEW_IMAGES = { ...PREVIEW_IMAGES_BASE, ...PREVIEW_IMAGES_EXTRA, ...PREVIEW_IMAGES_LEZIONE8, ...PREVIEW_IMAGES_WIFI, ...PREVIEW_IMAGES_JINGLE };
+const PREVIEW_IMAGES = { ...PREVIEW_IMAGES_BASE, ...PREVIEW_IMAGES_EXTRA, ...PREVIEW_IMAGES_LEZIONE8, ...PREVIEW_IMAGES_WIFI };
 import {
   HttpError, CHANNELS, STATUSES,
   createPost, patchPost, upsertPost, filterPosts, computeStats, toAppPosts,
+  cancelPost, restorePost, listCancellations,
 } from './posts.js';
 
 const MAX_BODY_BYTES = 256 * 1024; // testi lunghi dei post
@@ -133,6 +136,7 @@ const POST_PROPERTIES = {
   imageName: { type: 'string', maxLength: 255, description: 'Solo nome file immagine, senza percorsi.' },
   imageUrl: { type: ['string', 'null'], description: 'URL https dell\'immagine, o null.' },
   externalId: { type: ['string', 'null'], description: 'Id esterno (es. Facebook), o null.' },
+  restore: { type: 'boolean', description: 'Solo per ripristinare esplicitamente un post cancellato da Daniele dall\'app. Senza restore:true, upsert su un post cancelled/cancellation_requested viene rifiutato.' },
 };
 
 const TOOLS = [
@@ -153,13 +157,18 @@ const TOOLS = [
   },
   {
     name: 'upsert_post',
-    description: 'Crea un post dell\'agenda o aggiorna quello con lo stesso id. Non pubblica nulla sui social.',
+    description: 'Crea un post dell\'agenda o aggiorna quello con lo stesso id. Non pubblica nulla sui social. Se il post è stato cancellato da Daniele dall\'app (cancelled/cancellation_requested) non riprogrammarlo: viene rifiutato senza restore:true esplicito.',
     inputSchema: {
       type: 'object',
       properties: POST_PROPERTIES,
       required: ['title'],
       additionalProperties: false,
     },
+  },
+  {
+    name: 'cancellations',
+    description: 'Coda cancellazioni chieste da Daniele dall\'app. CONTROLLALA prima di pubblicare/programmare: cancelled = non pubblicare; cancellation_requested = già sulla piattaforma, cancellalo anche lì e poi conferma con upsert status=cancelled.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
     name: 'stats',
@@ -176,6 +185,8 @@ async function callTool(store, name, args = {}) {
     }
     case 'upsert_post':
       return store.mutate((posts) => upsertPost(posts, args, 'mcp'));
+    case 'cancellations':
+      return listCancellations(await store.list());
     case 'stats':
       return computeStats(await store.list());
     default:
@@ -290,14 +301,19 @@ export function createHandler(options = {}) {
       }
 
       const isPosts = path === '/api/posts' || path.startsWith('/api/posts/');
-      const isAppPosts = path === '/api/app-posts';
+      const isAppPosts = path === '/api/app-posts' || path.startsWith('/api/app-posts/');
+      // Unica scrittura concessa al token dell'app: cancellare/ripristinare
+      // un singolo post. Niente creazione, modifica o MCP con quel token.
+      const appActionMatch = /^\/api\/app-posts\/([^/]+)\/(cancel|restore)$/.exec(path);
+      const isAppAction = req.method === 'POST' && Boolean(appActionMatch);
       if (!isPosts && !isAppPosts && path !== '/mcp') {
         throw new HttpError(404, 'not_found', 'Endpoint non trovato.');
       }
       const isRead = req.method === 'GET' && (isPosts || isAppPosts);
+      const isAppAllowed = isRead || isAppAction;
       // Fail-closed: scrittura/MCP esigono AGENDA_TOKEN; la lettura accetta
       // anche AGENDA_READ_TOKEN (se configurata), mai il contrario.
-      if (!writeConfigured && !(isRead && readConfigured)) {
+      if (!writeConfigured && !(isAppAllowed && readConfigured)) {
         throw new HttpError(500, 'server_misconfigured',
           'AGENDA_TOKEN non impostata sul server (minimo 16 caratteri).');
       }
@@ -307,11 +323,11 @@ export function createHandler(options = {}) {
       }
       const isWriter = writeConfigured && isAuthorized(req, token);
       const isReader = readConfigured && isAuthorized(req, readToken);
-      if (!isWriter && !(isRead && isReader)) {
+      if (!isWriter && !(isAppAllowed && isReader)) {
         if (isReader) {
-          // Token di sola lettura su scrittura/MCP: 403, non 401.
+          // Token dell'app fuori dal suo perimetro: 403, non 401.
           throw new HttpError(403, 'forbidden',
-            'Questo token è di sola lettura: scrittura e MCP richiedono AGENDA_TOKEN.');
+            'Questo token è dell\'app: può leggere e cancellare/ripristinare un post, non scrivere o usare MCP.');
         }
         res.setHeader('www-authenticate', 'Bearer');
         throw new HttpError(401, 'unauthorized', 'Token Bearer mancante o non valido.');
@@ -325,10 +341,22 @@ export function createHandler(options = {}) {
       }
 
       if (isAppPosts) {
-        if (req.method !== 'GET') {
-          throw new HttpError(405, 'method_not_allowed', 'Solo GET /api/app-posts.');
+        if (req.method === 'GET' && path === '/api/app-posts') {
+          return sendJson(res, 200, toAppPosts(await store.list()));
         }
-        return sendJson(res, 200, toAppPosts(await store.list()));
+        if (isAppAction) {
+          // Corpo vuoto o {}: nessuna opzione, la decisione è solo l'id.
+          await readJsonBody(req).catch((err) => {
+            if (err.code !== 'unsupported_media_type') throw err;
+          });
+          const id = decodeURIComponent(appActionMatch[1]);
+          const action = appActionMatch[2];
+          const post = await store.mutate((posts) =>
+            action === 'cancel' ? cancelPost(posts, id, 'app') : restorePost(posts, id, 'app'));
+          return sendJson(res, 200, post);
+        }
+        throw new HttpError(405, 'method_not_allowed',
+          'App: GET /api/app-posts oppure POST /api/app-posts/:id/cancel|restore.');
       }
 
       const idMatch = /^\/api\/posts\/(.+)$/.exec(path);

@@ -2,6 +2,8 @@ package info.cosmonet.agenda
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class AgendaLogicTest {
@@ -39,5 +41,40 @@ class AgendaLogicTest {
     @Test
     fun nessunGiornoNessunaScelta() {
         assertNull(scegliData(emptyMap<String, List<String>>().toSortedMap(), null, "2026-12-17"))
+    }
+
+    @Test
+    fun piattaformeRiconoscibili() {
+        assertEquals("Facebook", etichettaPiattaforma("facebook"))
+        assertEquals("Instagram", etichettaPiattaforma("instagram"))
+        assertEquals("Threads", etichettaPiattaforma("threads"))
+        assertEquals("f", simboloPiattaforma("facebook"))
+        assertEquals("@", simboloPiattaforma("threads"))
+        assertEquals("Altro canale", etichettaPiattaforma("sconosciuto"))
+    }
+
+    @Test
+    fun statiCancellazione() {
+        assertTrue(eCancellato("cancelled"))
+        assertTrue(eCancellato("cancellation_requested"))
+        assertFalse(eCancellato("scheduled"))
+    }
+
+    @Test
+    fun urlCancellazioneDallIndirizzoSalvato() {
+        assertEquals(
+            "https://esempio.it/api/app-posts/fb-1/cancel",
+            urlAzionePost("https://esempio.it/api/app-posts", "fb-1", "cancel")
+        )
+        assertEquals(
+            "https://esempio.it/api/app-posts/ig-2/restore",
+            urlAzionePost("https://esempio.it/api/posts/", "ig-2", "restore")
+        )
+    }
+
+    @Test
+    fun spiegazioneOnestaSeGiaSullaPiattaforma() {
+        assertTrue(spiegazioneCancellazione("Facebook", true).contains("già programmato su Facebook"))
+        assertTrue(spiegazioneCancellazione("Instagram", false).contains("non lo pubblica"))
     }
 }
