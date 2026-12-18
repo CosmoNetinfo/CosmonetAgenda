@@ -12,8 +12,9 @@ import { loadSeedPosts } from './seed.js';
 import { PREVIEW_IMAGES as PREVIEW_IMAGES_BASE } from './preview-images.js';
 import { PREVIEW_IMAGES_EXTRA } from './preview-images-extra.js';
 import { PREVIEW_IMAGES_LEZIONE8 } from './preview-images-lezione8.js';
+import { PREVIEW_IMAGES_WIFI } from './preview-images-wifi.js';
 
-const PREVIEW_IMAGES = { ...PREVIEW_IMAGES_BASE, ...PREVIEW_IMAGES_EXTRA, ...PREVIEW_IMAGES_LEZIONE8 };
+const PREVIEW_IMAGES = { ...PREVIEW_IMAGES_BASE, ...PREVIEW_IMAGES_EXTRA, ...PREVIEW_IMAGES_LEZIONE8, ...PREVIEW_IMAGES_WIFI };
 import {
   HttpError, CHANNELS, STATUSES,
   createPost, patchPost, upsertPost, filterPosts, computeStats, toAppPosts,
