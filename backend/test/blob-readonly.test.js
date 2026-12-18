@@ -142,12 +142,16 @@ test('app-posts: data/ora Europe/Rome, id esterno, fallback', async () => {
     assert.ok(Array.isArray(posts));
     assert.deepEqual(posts[0], {
       data: '2026-07-01', ora: '10:00', rubrica: 'Quiz', id: '123_456',
+      agendaId: 'estate', externalId: '123_456', channel: 'facebook', title: 'Estate',
       immagine: 'quiz.jpg', testo: 'Testo estate',
       imageUrl: 'https://example.com/quiz.jpg', status: 'scheduled',
+      cancelledAt: null, cancellationRequestedAt: null,
     });
     assert.deepEqual(posts[1], {
-      data: '', ora: '', rubrica: '', id: 'senza-data', immagine: '',
-      testo: '', imageUrl: null, status: 'draft',
+      data: '', ora: '', rubrica: '', id: 'senza-data',
+      agendaId: 'senza-data', externalId: null, channel: 'facebook', title: 'Bozza',
+      immagine: '', testo: '', imageUrl: null, status: 'draft',
+      cancelledAt: null, cancellationRequestedAt: null,
     });
     assert.equal((await fetch(`${base}/api/app-posts`)).status, 401);
   });
