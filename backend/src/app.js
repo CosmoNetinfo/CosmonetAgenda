@@ -16,8 +16,9 @@ import { PREVIEW_IMAGES as PREVIEW_IMAGES_BASE } from './preview-images.js';
 import { PREVIEW_IMAGES_EXTRA } from './preview-images-extra.js';
 import { PREVIEW_IMAGES_LEZIONE8 } from './preview-images-lezione8.js';
 import { PREVIEW_IMAGES_WIFI } from './preview-images-wifi.js';
+import { PREVIEW_IMAGES_VIGNETTE } from './preview-images-vignette.js';
 
-const PREVIEW_IMAGES = { ...PREVIEW_IMAGES_BASE, ...PREVIEW_IMAGES_EXTRA, ...PREVIEW_IMAGES_LEZIONE8, ...PREVIEW_IMAGES_WIFI };
+const PREVIEW_IMAGES = { ...PREVIEW_IMAGES_BASE, ...PREVIEW_IMAGES_EXTRA, ...PREVIEW_IMAGES_LEZIONE8, ...PREVIEW_IMAGES_WIFI, ...PREVIEW_IMAGES_VIGNETTE };
 import {
   HttpError, CHANNELS, STATUSES,
   createPost, patchPost, upsertPost, filterPosts, computeStats, toAppPosts,
