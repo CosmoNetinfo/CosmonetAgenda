@@ -19,11 +19,29 @@ jobs:
         run: cd backend && node --test
       - name: Build APK release
         run: gradle assembleRelease --no-daemon
+      - name: Versione app
+        id: versione
+        run: |
+          versione=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -1 | cut -d'"' -f2)
+          echo "tag=v$versione" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$versione" >/dev/null 2>&1; then
+            echo "esiste=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "esiste=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Rinomina APK
-        run: cp app/build/outputs/apk/release/app-release.apk CosmonetAgenda-${{ github.ref_name }}.apk
+        run: cp app/build/outputs/apk/release/app-release.apk CosmonetAgenda-${{ steps.versione.outputs.tag }}.apk
       - uses: actions/upload-artifact@v4
         with: { name: CosmonetAgenda-APK, path: "*.apk" }
-      - name: Release su tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      # Release automatica: su tag v* come prima; su push a main solo se
+      # il tag della versione in build.gradle.kts non esiste ancora.
+      # Così bumpare versionName e pushare basta per pubblicare l'APK,
+      # e i push successivi (anteprime ecc.) non ricreano la release.
+      - name: Release
+        if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || steps.versione.outputs.esiste == 'false')
         uses: softprops/action-gh-release@v2
-        with: { files: "*.apk", generate_release_notes: true }
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.versione.outputs.tag }}
+          name: Cosmonet Agenda ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || steps.versione.outputs.tag }}
+          files: "*.apk"
+          generate_release_notes: true
