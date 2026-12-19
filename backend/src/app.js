@@ -19,8 +19,9 @@ import { PREVIEW_IMAGES_WIFI } from './preview-images-wifi.js';
 import { PREVIEW_IMAGES_VIGNETTE } from './preview-images-vignette.js';
 import { PREVIEW_IMAGES_JINGLE } from './preview-images-jingle.js';
 import { PREVIEW_IMAGES_GLIMMER } from './preview-images-glimmer.js';
+import { PREVIEW_IMAGES_EUDI } from './preview-images-eudi.js';
 
-const PREVIEW_IMAGES = { ...PREVIEW_IMAGES_BASE, ...PREVIEW_IMAGES_EXTRA, ...PREVIEW_IMAGES_LEZIONE8, ...PREVIEW_IMAGES_WIFI, ...PREVIEW_IMAGES_VIGNETTE, ...PREVIEW_IMAGES_JINGLE, ...PREVIEW_IMAGES_GLIMMER };
+const PREVIEW_IMAGES = { ...PREVIEW_IMAGES_BASE, ...PREVIEW_IMAGES_EXTRA, ...PREVIEW_IMAGES_LEZIONE8, ...PREVIEW_IMAGES_WIFI, ...PREVIEW_IMAGES_VIGNETTE, ...PREVIEW_IMAGES_JINGLE, ...PREVIEW_IMAGES_GLIMMER, ...PREVIEW_IMAGES_EUDI };
 import {
   HttpError, CHANNELS, STATUSES,
   createPost, patchPost, upsertPost, filterPosts, computeStats, toAppPosts,
