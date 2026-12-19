@@ -21,8 +21,9 @@ import { PREVIEW_IMAGES_JINGLE } from './preview-images-jingle.js';
 import { PREVIEW_IMAGES_GLIMMER } from './preview-images-glimmer.js';
 import { PREVIEW_IMAGES_EUDI } from './preview-images-eudi.js';
 import { PREVIEW_IMAGES_MUSE_INVITO } from './preview-images-muse-invito.js';
+import { PREVIEW_IMAGES_ANDROIDBOX } from './preview-images-androidbox.js';
 
-const PREVIEW_IMAGES = { ...PREVIEW_IMAGES_BASE, ...PREVIEW_IMAGES_EXTRA, ...PREVIEW_IMAGES_LEZIONE8, ...PREVIEW_IMAGES_WIFI, ...PREVIEW_IMAGES_VIGNETTE, ...PREVIEW_IMAGES_JINGLE, ...PREVIEW_IMAGES_GLIMMER, ...PREVIEW_IMAGES_EUDI, ...PREVIEW_IMAGES_MUSE_INVITO };
+const PREVIEW_IMAGES = { ...PREVIEW_IMAGES_BASE, ...PREVIEW_IMAGES_EXTRA, ...PREVIEW_IMAGES_LEZIONE8, ...PREVIEW_IMAGES_WIFI, ...PREVIEW_IMAGES_VIGNETTE, ...PREVIEW_IMAGES_JINGLE, ...PREVIEW_IMAGES_GLIMMER, ...PREVIEW_IMAGES_EUDI, ...PREVIEW_IMAGES_MUSE_INVITO, ...PREVIEW_IMAGES_ANDROIDBOX };
 import {
   HttpError, CHANNELS, STATUSES,
   createPost, patchPost, upsertPost, filterPosts, computeStats, toAppPosts,
