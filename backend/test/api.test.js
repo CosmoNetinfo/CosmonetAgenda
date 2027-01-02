@@ -122,7 +122,7 @@ test('MCP: initialize, tools/list, upsert_post, list_posts, stats', async () => 
   // Secondo upsert con stesso id = aggiornamento, non duplicato.
   const upsert2 = await rpc('tools/call', {
     name: 'upsert_post',
-    arguments: { id: 'quiz-2', title: 'Quiz PC lento (v2)', status: 'scheduled', scheduledAt: '2027-01-01T10:00:00Z' },
+    arguments: { id: 'quiz-2', title: 'Quiz PC lento (v2)', status: 'scheduled', scheduledAt: new Date(Date.now() + 86400000).toISOString() },
   });
   assert.equal(upsert2.body.result.structuredContent.title, 'Quiz PC lento (v2)');
 
